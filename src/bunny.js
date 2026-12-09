@@ -1,25 +1,28 @@
 import * as THREE from 'three';
+import { toonMat, addOutline, THEME } from './theme.js';
 
-// 用小几何体拼一只可爱的小白兔
+// 用小几何体拼一只可爱的小白兔（赛璐璐卡通风：toon 材质 + 描边）
 export function createBunny() {
   const group = new THREE.Group();
 
-  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const pinkMat = new THREE.MeshLambertMaterial({ color: 0xffb3c1 });
-  const darkMat = new THREE.MeshLambertMaterial({ color: 0x3b3b3b });
-  const cheekMat = new THREE.MeshLambertMaterial({ color: 0xffd6dd, transparent: true, opacity: 0.85 });
+  const whiteMat = toonMat(THEME.white);
+  const pinkMat = toonMat(THEME.pink);
+  const darkMat = new THREE.MeshBasicMaterial({ color: 0x2b2320 });
+  const cheekMat = toonMat(0xffd6dd, { transparent: true, opacity: 0.85 });
 
   // 身体
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 16), whiteMat);
   body.scale.set(1, 1.05, 1.15);
   body.position.y = 0.62;
   body.castShadow = true;
+  addOutline(body, 0.02);
   group.add(body);
 
   // 头
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 16), whiteMat);
   head.position.set(0, 1.28, 0.28);
   head.castShadow = true;
+  addOutline(head, 0.02);
   group.add(head);
 
   // 耳朵（含粉色内耳）
@@ -37,6 +40,7 @@ export function createBunny() {
     ear.position.set(side * 0.22, 1.82, 0.16);
     ear.rotation.z = side * -0.28;
     ear.rotation.x = -0.12;
+    addOutline(outer, 0.015);
     group.add(ear);
     ears.push(ear);
   }
@@ -62,7 +66,7 @@ export function createBunny() {
   group.add(nose);
 
   // 小兔牙
-  const toothMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const toothMat = toonMat(THEME.white);
   for (const side of [-1, 1]) {
     const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.05, 0.02), toothMat);
     tooth.position.set(side * 0.022, 1.17, 0.685);
@@ -87,6 +91,7 @@ export function createBunny() {
   const tail = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), whiteMat);
   tail.position.set(0, 0.55, -0.62);
   tail.castShadow = true;
+  addOutline(tail, 0.015);
   group.add(tail);
 
   // 脚
@@ -96,6 +101,7 @@ export function createBunny() {
     foot.scale.set(0.8, 0.55, 1.3);
     foot.position.set(side * 0.26, 0.12, 0.12);
     foot.castShadow = true;
+    addOutline(foot, 0.012);
     group.add(foot);
     feet.push(foot);
   }

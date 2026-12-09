@@ -109,6 +109,10 @@ try {
   if (result.count < 1) throw new Error('拔萝卜失败，得分为 ' + result.score);
   console.log(`   ✓ 成功拔起 [${result.target}]，得分=${result.score}，萝卜数=${result.count}`);
 
+  const fxN = await page.evaluate(() => window.__GAME__.fx.count());
+  if (fxN <= 0) throw new Error('拔萝卜后粒子未发射 (fx.count=' + fxN + ')');
+  console.log(`   ✓ 粒子系统发射 ${fxN} 个 sprite`);
+
   console.log('5.5) 拔起动画：萝卜应飞起缩小，而非以原大小留在坑里…');
   let maxY = 0;
   for (let i = 0; i < 8; i++) {
@@ -208,6 +212,8 @@ try {
   if (state !== 'over') throw new Error('未进入 over 状态: ' + state);
   const overVisible = await page.evaluate(() => !document.getElementById('screen-over').classList.contains('hidden'));
   if (!overVisible) throw new Error('结束界面未显示');
+  const starN = await page.$$eval('#over-stars span', els => els.length);
+  if (starN !== 3) throw new Error('结算星星节点数量错误: ' + starN);
   await page.screenshot({ path: 'test/gameover.png' });
   console.log('   ✓ 结束界面正常');
 
@@ -217,6 +223,17 @@ try {
   state = await page.evaluate(() => window.__GAME__.GAME.state);
   if (state !== 'playing') throw new Error('重开失败: ' + state);
   console.log('   ✓ 重开正常');
+
+  console.log('9.5) 赛璐璐描边网格存在…');
+  const outlineCount = await page.evaluate(() => {
+    let n = 0;
+    window.__GAME__.scene.traverse(o => {
+      if (o.isMesh && o.material && o.material.side === window.__GAME__.THREE.BackSide) n++;
+    });
+    return n;
+  });
+  if (outlineCount < 50) throw new Error('描边网格数量过低: ' + outlineCount);
+  console.log(`   ✓ 场景含 ${outlineCount} 个反向壳描边网格`);
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

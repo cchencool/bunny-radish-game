@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMat, addOutline, THEME } from './theme.js';
 
 // 萝卜品种表
 export const RADISH_TYPES = {
@@ -58,19 +59,20 @@ export function createRadish(x, z) {
     }
     bodyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
-  const bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const bodyMat = toonMat(THEME.white, { vertexColors: true });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true;
+  addOutline(body, 0.02);
   // 根部尖（奶白）
   const tip = new THREE.Mesh(
     new THREE.ConeGeometry(0.14 * s, 0.5 * s, 10),
-    new THREE.MeshLambertMaterial({ color: 0xfff3e0 })
+    toonMat(0xfff3e0)
   );
   tip.rotation.x = Math.PI;
   tip.position.y = -0.72 * s;
   body.add(tip);
   // 根纹环
-  const ringMat = new THREE.MeshLambertMaterial({ color: bodyColor.clone().multiplyScalar(0.72) });
+  const ringMat = toonMat(bodyColor.clone().multiplyScalar(0.72));
   for (const [ry, rr] of [[0.18, 0.37], [-0.08, 0.32]]) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(rr * s, 0.014 * s, 6, 20), ringMat);
     ring.rotation.x = Math.PI / 2;
@@ -82,10 +84,10 @@ export function createRadish(x, z) {
   plant.add(body);
 
   // 叶子：茎 + 压扁的叶片，双层深浅绿
-  const stemMat = new THREE.MeshLambertMaterial({ color: 0x3e7d22 });
+  const stemMat = toonMat(THEME.leafDark);
   const bladeMats = [
-    new THREE.MeshLambertMaterial({ color: 0x4c9a2a }),
-    new THREE.MeshLambertMaterial({ color: 0x66b83a }),
+    toonMat(THEME.leaf),
+    toonMat(THEME.leafLight),
   ];
   const leaves = [];
   const leafCount = typeKey === 'king' ? 8 : 6;
@@ -115,7 +117,7 @@ export function createRadish(x, z) {
   // 土堆（圆丘状）
   const dirt = new THREE.Mesh(
     new THREE.SphereGeometry(0.6 * s, 14, 10),
-    new THREE.MeshLambertMaterial({ color: 0x6f4a2d })
+    toonMat(THEME.soilDark)
   );
   dirt.scale.y = 0.32;
   dirt.position.y = 0.02;

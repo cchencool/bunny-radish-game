@@ -31,9 +31,16 @@
 ## 技术
 
 - **Three.js**（r180+）纯几何体建模：小白兔、鼹鼠、萝卜、栅栏、云朵、蝴蝶，全部程序化生成，无外部美术资源
+- **赛璐璐卡通风**：`MeshToonMaterial` 分色光照（4 阶 gradientMap）+ 反向壳描边（`src/theme.js` 的 `addOutline`，法线外扩等宽描边）+ 高饱和统一调色板
+- **漫画贴纸 UI**：halftone 纸纹卡片、粗描边硬阴影、星形连击徽章、结算三星评级 + 分数 count-up
+- **Juice 反馈**（`src/fx.js`）：sprite 粒子池（泥土爆发/星星/烟团）、震屏、hit-stop、FOV punch、弹性 pop、高连击旋转跳
 - **WebAudio** 合成全部音效与背景音乐，无音频文件
 - **esbuild** 打包为单文件 ESM bundle
 - 移动端适配：虚拟摇杆 + 大按钮
+
+### 性能开关
+
+低端设备可在 `src/theme.js` 设 `ENABLE_OUTLINES = false` 关闭描边（约省一半角色 draw call）。
 
 ## 目录结构
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMat } from './theme.js';
 
 // 道具：💧水滴（全场萝卜成熟） / ⭐化肥（8秒双倍得分） / ⏰时钟（+5秒）
 const KINDS = {
@@ -9,7 +10,7 @@ const KINDS = {
 
 function buildMesh(kind) {
   const g = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: KINDS[kind].color, emissive: KINDS[kind].color, emissiveIntensity: 0.25 });
+  const mat = toonMat(KINDS[kind].color, { emissive: KINDS[kind].color, emissiveIntensity: 0.25 });
   if (kind === 'water') {
     // 水滴形：球+锥
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), mat);

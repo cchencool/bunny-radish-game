@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMat, addOutline, THEME } from './theme.js';
 
 // 鼹鼠小偷：从地洞钻出 → 冲向最近成熟萝卜 → 偷走 → 打洞逃跑
 export function createMoleManager(scene) {
@@ -20,14 +21,15 @@ export function createMoleManager(scene) {
 
   function buildMoleMesh() {
     const g = new THREE.Group();
-    const brownMat = new THREE.MeshLambertMaterial({ color: 0x6b4a35 });
-    const bellyMat = new THREE.MeshLambertMaterial({ color: 0xc9a88a });
-    const pinkMat = new THREE.MeshLambertMaterial({ color: 0xffb3c1 });
+    const brownMat = toonMat(THEME.brown);
+    const bellyMat = toonMat(THEME.brownLight);
+    const pinkMat = toonMat(THEME.pink);
 
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), brownMat);
     body.scale.set(1, 1.1, 1);
     body.position.y = 0.42;
     body.castShadow = true;
+    addOutline(body, 0.02);
     g.add(body);
 
     const belly = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), bellyMat);
@@ -36,7 +38,7 @@ export function createMoleManager(scene) {
     g.add(belly);
 
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0x2b2320 }));
       eye.position.set(side * 0.14, 0.58, 0.36);
       g.add(eye);
     }

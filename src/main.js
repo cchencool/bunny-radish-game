@@ -4,6 +4,7 @@ import { createBunny } from './bunny.js';
 import { createRadish, TUNING } from './radish.js';
 import { createMoleManager } from './mole.js';
 import { createPickupManager } from './pickups.js';
+import { createFx } from './fx.js';
 import { audio } from './audio.js';
 
 // ================= 基础 =================
@@ -26,6 +27,15 @@ bunny.group.position.set(0, 0, 7);
 scene.add(bunny.group);
 const moles = createMoleManager(scene);
 const pickups = createPickupManager(scene);
+const fx = createFx(scene);
+
+// juice 状态
+let hitstop = 0;
+let shakeTime = 0, shakeDur = 0.001, shakeAmp = 0;
+let fovT = 0;
+let bunnySpin = 0;
+let dustTimer = 0;
+function shake(amp, dur) { shakeAmp = amp; shakeDur = dur; shakeTime = dur; }
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -227,6 +237,12 @@ function succeedPull() {
   if (GAME.combo >= 2) {
     spawnFloater(new THREE.Vector3(rad.data.x, 2.3, rad.data.z), `连击 x${GAME.combo}!`, 'big');
   }
+  // juice：泥土爆发 + 星星 + hit-stop + FOV punch + 高连击旋转跳
+  fx.emit('dirt', new THREE.Vector3(rad.data.x, 0.5, rad.data.z), 10, { speed: 2.4, up: 3.0, size: 0.3 });
+  fx.emit('star', new THREE.Vector3(rad.data.x, 1.5, rad.data.z), 6, { speed: 1.6, up: 2.0, size: 0.3, gravity: 3, life: 0.7 });
+  hitstop = 0.06;
+  fovT = 0.18;
+  if (GAME.combo >= 3) bunnySpin = 0.55;
   updateHud();
 }
 
@@ -241,6 +257,8 @@ function failPull() {
   GAME.combo = 0;
   GAME.comboTimer = 0;
   audio.fail();
+  shake(0.1, 0.25);
+  fx.emit('puff', new THREE.Vector3(bunny.group.position.x, 0.8, bunny.group.position.z), 5, { speed: 1.2, up: 1.4, size: 0.3, gravity: 1.5 });
   spawnFloater(new THREE.Vector3(bunny.group.position.x, 2, bunny.group.position.z), '哎呀，拔断了…', 'bad');
   updateHud();
 }
@@ -277,6 +295,7 @@ function spawnFloater(worldPos, text, cls = '') {
   const y = (-projV.y * 0.5 + 0.5) * window.innerHeight;
   const el = document.createElement('div');
   el.className = `floater ${cls}`;
+  el.style.setProperty('--rot', `${(Math.random() * 10 - 5).toFixed(1)}deg`);
   el.textContent = text;
   el.style.left = `${x}px`;
   el.style.top = `${y}px`;
@@ -294,6 +313,8 @@ function handleMoleEvent(kind, carryData, mole) {
     spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), `-${DIFF.stealPenalty} 被鼹鼠偷走了!`, 'bad');
     carryData.plant.visible = false; // 萝卜被鼹鼠扛走
     regrowQueue.push({ data: carryData, timer: 3 });
+    shake(0.22, 0.35);
+    fx.emit('redstar', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.8, up: 2.2, size: 0.3, gravity: 3 });
     updateHud();
   } else if (kind === 'dropped') {
     // 被吓跑，丢下萝卜
@@ -303,6 +324,7 @@ function handleMoleEvent(kind, carryData, mole) {
     carryData.plant.visible = true;
     carryData.state = 'growing';
     carryData.growth = Math.max(carryData.growth, 0.5);
+    fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.6, up: 2, size: 0.3, gravity: 3 });
     updateHud();
   }
 }
@@ -328,6 +350,7 @@ function checkMoleCollision() {
 function handlePickup(kind, p) {
   pickups.collect(p);
   audio.powerup();
+  fx.emit('star', new THREE.Vector3(p.x, 1.2, p.z), 8, { speed: 1.6, up: 2.2, size: 0.3, gravity: 2.5 });
   if (kind === 'water') {
     let n = 0;
     for (const rad of radishes) {
@@ -391,6 +414,8 @@ function startGame() {
   endPull();
   moles.clear();
   pickups.clear();
+  fx.clear();
+  hitstop = 0; shakeTime = 0; fovT = 0; bunnySpin = 0;
   regrowQueue.length = 0;
   flyAnimations.length = 0;
   for (const rad of radishes) rad.reset();
@@ -414,9 +439,26 @@ function gameOver() {
     GAME.best = GAME.score;
     localStorage.setItem('bunnyRadishBest', String(GAME.best));
   }
-  dom.overScore.textContent = GAME.score;
   dom.overCount.textContent = GAME.radishCount;
   dom.overCombo.textContent = GAME.maxCombo;
+  // 分数滚动 count-up
+  const target = GAME.score;
+  const t0 = performance.now();
+  const countUp = (now) => {
+    const k = Math.min(1, (now - t0) / 800);
+    dom.overScore.textContent = Math.round(target * (1 - Math.pow(1 - k, 3)));
+    if (k < 1 && GAME.state === 'over') requestAnimationFrame(countUp);
+  };
+  requestAnimationFrame(countUp);
+  // 三星评级逐个点亮
+  let stars = 0;
+  if (GAME.score >= DIFF.ranks[1]) stars = 3;
+  else if (GAME.score >= DIFF.ranks[2]) stars = 2;
+  else if (GAME.score >= DIFF.ranks[3]) stars = 1;
+  document.querySelectorAll('#over-stars span').forEach((el, i) => {
+    el.classList.remove('lit');
+    if (i < stars) setTimeout(() => { el.classList.add('lit'); audio.tick(); }, 350 + i * 260);
+  });
   dom.overBest.textContent = isBest ? '🎉 新纪录!' : `历史最佳: ${GAME.best}`;
   const [r400, r250, r150, r80] = DIFF.ranks;
   const ranks = [
@@ -610,9 +652,18 @@ function updatePlaying(dt) {
     const speed = 6.5;
     bunny.group.position.x = THREE.MathUtils.clamp(bunny.group.position.x + moveDir.x * speed * dt, FIELD.minX, FIELD.maxX);
     bunny.group.position.z = THREE.MathUtils.clamp(bunny.group.position.z + moveDir.z * speed * dt, FIELD.minZ, FIELD.maxZ);
-    bunny.faceDirection(moveDir.x, moveDir.z);
+    if (bunnySpin > 0) bunny.group.rotation.y += dt * 16; // 高连击旋转跳
+    else bunny.faceDirection(moveDir.x, moveDir.z);
     if (Math.random() < dt * 3) audio.hop();
+    // 落地尘土
+    dustTimer -= dt;
+    if (dustTimer <= 0) {
+      dustTimer = 0.22;
+      fx.emit('puff', new THREE.Vector3(bunny.group.position.x, 0.12, bunny.group.position.z), 2,
+        { speed: 0.7, up: 0.9, size: 0.2, gravity: 2.5, life: 0.35 });
+    }
   }
+  if (bunnySpin > 0) bunnySpin -= dt;
   resolveCollisions();
 
   // --- 拔萝卜 ---
@@ -675,8 +726,10 @@ function updatePlaying(dt) {
     plant.position.y += dt * (6 - f.t * 4);
     plant.rotation.y += dt * 10;
     plant.rotation.z = Math.sin(f.t * 20) * 0.3;
-    const s = Math.max(0.01, 1 - f.t * 1.2);
-    plant.scale.setScalar(s * (0.25 + f.rad.data.growth * 0.75));
+    // 弹性 pop：先放大 overshoot 再缩小飞走
+    const pop = f.t < 0.12 ? 1 + Math.sin((f.t / 0.12) * Math.PI) * 0.3 : 1;
+    const s = Math.max(0.01, 1 - Math.max(0, f.t - 0.1) * 1.2);
+    plant.scale.setScalar(pop * s * (0.25 + f.rad.data.growth * 0.75));
     if (f.t > 0.85) {
       flyAnimations.splice(i, 1);
       // reset 由 regrowTimer 处理
@@ -706,16 +759,21 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
-  world.update(dt, elapsed);
+  // hit-stop：拔中瞬间冻结 60ms，增强打击感
+  let effDt = dt;
+  if (hitstop > 0) { hitstop -= dt; effDt = 0; }
+
+  world.update(effDt, elapsed);
+  fx.update(effDt);
 
   if (GAME.state === 'playing') {
-    updatePlaying(dt);
+    updatePlaying(effDt);
   }
 
   // 兔子动画（菜单里也待机跳动）
   const moving = GAME.state === 'playing' && (keys['KeyW'] || keys['KeyA'] || keys['KeyS'] || keys['KeyD'] ||
     keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight'] || (joy.active && (Math.abs(joy.dx) > 0.15 || Math.abs(joy.dy) > 0.15)));
-  bunny.animate(GAME.state === 'paused' ? 0 : dt, moving && !PULL.active, 1);
+  bunny.animate(GAME.state === 'paused' ? 0 : effDt, moving && !PULL.active, 1);
 
   // --- 相机 ---
   const bp = bunny.group.position;
@@ -736,6 +794,22 @@ function animate() {
     camera.lookAt(camLook);
   }
 
+  // 震屏
+  if (shakeTime > 0) {
+    shakeTime -= dt;
+    const k = Math.max(0, shakeTime / shakeDur);
+    camera.position.x += (Math.random() - 0.5) * shakeAmp * k * 2;
+    camera.position.y += (Math.random() - 0.5) * shakeAmp * k;
+  }
+  // FOV punch
+  if (fovT > 0) {
+    fovT -= dt;
+    const k = Math.max(0, fovT / 0.18);
+    camera.fov = 50 + Math.sin(k * Math.PI) * 5;
+    camera.updateProjectionMatrix();
+    if (fovT <= 0) { camera.fov = 50; camera.updateProjectionMatrix(); }
+  }
+
   renderer.render(scene, camera);
 }
 
@@ -747,5 +821,5 @@ setTimeHud();
 animate();
 
 // 调试钩子（自动化测试用）
-window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE,
+window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
   setPullMode: m => { pullMode = m; refreshModeUI(); } };

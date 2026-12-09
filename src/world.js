@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toonMat, addOutline, THEME, sunTex, petalTex } from './theme.js';
 
 export const FIELD = { minX: -13, maxX: 13, minZ: -10, maxZ: 10 }; // 菜园边界
 export const BASKET_POS = new THREE.Vector3(12, 0, 8.6); // 兔篮位置
@@ -30,9 +31,9 @@ export function buildWorld(scene) {
   skyCanvas.width = 2; skyCanvas.height = 256;
   const g2d = skyCanvas.getContext('2d');
   const grad = g2d.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#4dabf7');
-  grad.addColorStop(0.55, '#a5d8ff');
-  grad.addColorStop(1, '#e7f5ff');
+  grad.addColorStop(0, '#3fa9f5');
+  grad.addColorStop(0.55, '#8fd8ff');
+  grad.addColorStop(1, '#dff4ff');
   g2d.fillStyle = grad;
   g2d.fillRect(0, 0, 2, 256);
   const skyTex = new THREE.CanvasTexture(skyCanvas);
@@ -54,12 +55,12 @@ export function buildWorld(scene) {
   sun.shadow.bias = -0.0004;
   scene.add(sun);
 
-  // 草地（噪点纹理）
-  const grassTex = makeNoiseTexture('#7fbf5f', '#6cae4e', '#93d472');
+  // 草地（噪点纹理，高饱和）
+  const grassTex = makeNoiseTexture('#74c94e', '#5aae3c', '#8bdc60');
   grassTex.repeat.set(26, 26);
   const grass = new THREE.Mesh(
     new THREE.CircleGeometry(60, 48),
-    new THREE.MeshLambertMaterial({ map: grassTex })
+    toonMat(THEME.white, { map: grassTex })
   );
   grass.rotation.x = -Math.PI / 2;
   grass.receiveShadow = true;
@@ -70,7 +71,7 @@ export function buildWorld(scene) {
   soilTex.repeat.set(7, 6);
   const soil = new THREE.Mesh(
     new THREE.BoxGeometry(28, 0.18, 22),
-    new THREE.MeshLambertMaterial({ map: soilTex })
+    toonMat(THEME.white, { map: soilTex })
   );
   soil.position.y = 0.02;
   soil.receiveShadow = true;
@@ -79,7 +80,7 @@ export function buildWorld(scene) {
   // 田垄（隆起的深色土垄，带纹理）
   const ridgeTex = makeNoiseTexture('#7d5334', '#6a462c', '#8f6240');
   ridgeTex.repeat.set(14, 1);
-  const ridgeMat = new THREE.MeshLambertMaterial({ map: ridgeTex });
+  const ridgeMat = toonMat(THEME.white, { map: ridgeTex });
   for (let z = -8; z <= 8; z += 4) {
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(26, 0.14, 1.7), ridgeMat);
     ridge.position.set(0, 0.12, z);
@@ -88,7 +89,7 @@ export function buildWorld(scene) {
     // 垄边圆角感：顶面加一条更深的湿土线
     const wet = new THREE.Mesh(
       new THREE.BoxGeometry(26, 0.02, 0.5),
-      new THREE.MeshLambertMaterial({ color: 0x5f3f27 })
+      toonMat(THEME.soilWet)
     );
     wet.position.set(0, 0.2, z);
     scene.add(wet);
@@ -96,7 +97,7 @@ export function buildWorld(scene) {
 
   // 白色栅栏
   const fenceGroup = new THREE.Group();
-  const fenceMat = new THREE.MeshLambertMaterial({ color: 0xfffaf0 });
+  const fenceMat = toonMat(0xfffaf0);
   const postGeo = new THREE.BoxGeometry(0.22, 1.1, 0.22);
   const railGeo = new THREE.BoxGeometry(1, 0.12, 0.1);
   function addFenceRun(x1, z1, x2, z2) {
@@ -131,7 +132,7 @@ export function buildWorld(scene) {
 
   // 云朵
   const clouds = [];
-  const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const cloudMat = toonMat(0xffffff);
   for (let i = 0; i < 7; i++) {
     const cloud = new THREE.Group();
     const puffs = 3 + Math.floor(Math.random() * 3);
@@ -150,7 +151,7 @@ export function buildWorld(scene) {
 
   // 小花 & 石头装饰（边界外）
   const flowerColors = [0xff8787, 0xffd43b, 0xda77f2, 0xffa8a8, 0x74c0fc];
-  const stemMat = new THREE.MeshLambertMaterial({ color: 0x5c940d });
+  const stemMat = toonMat(THEME.leafDark);
   for (let i = 0; i < 60; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = 18 + Math.random() * 22;
@@ -161,7 +162,7 @@ export function buildWorld(scene) {
     flower.add(stem);
     const head = new THREE.Mesh(
       new THREE.SphereGeometry(0.16, 8, 6),
-      new THREE.MeshLambertMaterial({ color: flowerColors[i % flowerColors.length] })
+      toonMat(flowerColors[i % flowerColors.length])
     );
     head.position.y = 0.55;
     flower.add(head);
@@ -169,11 +170,9 @@ export function buildWorld(scene) {
     scene.add(flower);
   }
 
-  // 太阳（发光圆盘）
-  const sunDisc = new THREE.Mesh(
-    new THREE.SphereGeometry(3, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffeaa8 })
-  );
+  // 漫画太阳（带放射光线）
+  const sunDisc = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunTex(), transparent: true, depthWrite: false }));
+  sunDisc.scale.set(16, 16, 1);
   sunDisc.position.set(30, 26, -40);
   scene.add(sunDisc);
 
@@ -194,17 +193,18 @@ export function buildWorld(scene) {
   }
 
   // ---- 树木（场外点缀） ----
-  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x8a5a3b });
+  const trunkMat = toonMat(THEME.wood);
   const leafMats = [
-    new THREE.MeshLambertMaterial({ color: 0x4f9d3a }),
-    new THREE.MeshLambertMaterial({ color: 0x63b44a }),
-    new THREE.MeshLambertMaterial({ color: 0x3f8a2e }),
+    toonMat(0x4f9d3a),
+    toonMat(0x63b44a),
+    toonMat(0x3f8a2e),
   ];
   function makeTree(x, z, s = 1) {
     const tree = new THREE.Group();
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * s, 0.4 * s, 2.2 * s, 8), trunkMat);
     trunk.position.y = 1.1 * s;
     trunk.castShadow = true;
+    addOutline(trunk, 0.03);
     tree.add(trunk);
     const blobs = [
       [0, 2.6, 0, 1.5], [-0.9, 2.1, 0.3, 1.0], [0.8, 2.2, -0.4, 1.1], [0.2, 3.4, 0.2, 1.0],
@@ -214,6 +214,7 @@ export function buildWorld(scene) {
       b.position.set(bx * s, by * s, bz * s);
       b.scale.y = 0.85;
       b.castShadow = true;
+      addOutline(b, 0.035);
       tree.add(b);
     });
     tree.position.set(x, 0, z);
@@ -245,7 +246,7 @@ export function buildWorld(scene) {
   const board = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.95, 0.1),
     [trunkMat, trunkMat, trunkMat, trunkMat,
-     new THREE.MeshLambertMaterial({ map: signTex }), trunkMat]
+     toonMat(THEME.white, { map: signTex }), trunkMat]
   );
   board.position.y = 1.55;
   board.rotation.x = -0.08;
@@ -257,31 +258,32 @@ export function buildWorld(scene) {
 
   // ---- 兔篮（拔好的萝卜飞这里） ----
   const basket = new THREE.Group();
-  const weaveMat = new THREE.MeshLambertMaterial({ color: 0xb0793f });
+  const weaveMat = toonMat(THEME.wood);
   const basketBody = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.55, 0.7, 14, 1, true), weaveMat);
   basketBody.position.y = 0.35;
   basketBody.castShadow = true;
+  addOutline(basketBody, 0.025);
   basket.add(basketBody);
   const basketBottom = new THREE.Mesh(new THREE.CircleGeometry(0.55, 14), weaveMat);
   basketBottom.rotation.x = -Math.PI / 2;
   basketBottom.position.y = 0.02;
   basket.add(basketBottom);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 8, 20), new THREE.MeshLambertMaterial({ color: 0x8f5f2e }));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 8, 20), toonMat(THEME.woodDark));
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.7;
   basket.add(rim);
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.06, 8, 20, Math.PI), new THREE.MeshLambertMaterial({ color: 0x8f5f2e }));
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.06, 8, 20, Math.PI), toonMat(THEME.woodDark));
   handle.position.y = 0.7;
   basket.add(handle);
   // 篮子里露出的萝卜头
   const peekColors = [0xe8443b, 0x9c5fc4, 0xffc53b];
   peekColors.forEach((col, i) => {
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshLambertMaterial({ color: col }));
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), toonMat(col));
     head.scale.y = 1.2;
     const ang = (i / 3) * Math.PI * 2;
     head.position.set(Math.cos(ang) * 0.3, 0.75, Math.sin(ang) * 0.3);
     basket.add(head);
-    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.4, 5), new THREE.MeshLambertMaterial({ color: 0x4c9a2a }));
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.4, 5), toonMat(THEME.leaf));
     leaf.position.set(Math.cos(ang) * 0.3, 1.1, Math.sin(ang) * 0.3);
     basket.add(leaf);
   });
@@ -308,7 +310,73 @@ export function buildWorld(scene) {
   glow.position.copy(sunDisc.position);
   scene.add(glow);
 
+  // ---- InstancedMesh 草簇 & 碎石（场外氛围） ----
+  const tuftGeo = new THREE.ConeGeometry(0.07, 0.42, 5);
+  tuftGeo.translate(0, 0.21, 0);
+  const tufts = new THREE.InstancedMesh(tuftGeo, toonMat(THEME.leaf), 240);
+  const pebbleGeo = new THREE.SphereGeometry(0.14, 8, 6);
+  pebbleGeo.scale(1, 0.6, 1);
+  const pebbles = new THREE.InstancedMesh(pebbleGeo, toonMat(0x9aa0a6), 40);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 240; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 17 + Math.random() * 16;
+    dummy.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    dummy.rotation.set((Math.random() - 0.5) * 0.3, Math.random() * Math.PI, (Math.random() - 0.5) * 0.3);
+    dummy.scale.setScalar(0.7 + Math.random() * 0.9);
+    dummy.updateMatrix();
+    tufts.setMatrixAt(i, dummy.matrix);
+  }
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 16.5 + Math.random() * 18;
+    dummy.position.set(Math.cos(a) * r, 0.04, Math.sin(a) * r);
+    dummy.rotation.y = Math.random() * Math.PI;
+    dummy.scale.setScalar(0.6 + Math.random() * 1.1);
+    dummy.updateMatrix();
+    pebbles.setMatrixAt(i, dummy.matrix);
+  }
+  tufts.instanceMatrix.needsUpdate = true;
+  pebbles.instanceMatrix.needsUpdate = true;
+  scene.add(tufts, pebbles);
+
+  // ---- 飘落花瓣 ----
+  const PETALS = 60;
+  const petalPos = new Float32Array(PETALS * 3);
+  const petalSeed = [];
+  for (let i = 0; i < PETALS; i++) {
+    petalSeed.push({
+      x: -20 + Math.random() * 40, y: Math.random() * 8, z: -16 + Math.random() * 32,
+      sp: 0.4 + Math.random() * 0.5, ph: Math.random() * 6,
+    });
+    petalPos[i * 3] = petalSeed[i].x;
+    petalPos[i * 3 + 1] = petalSeed[i].y;
+    petalPos[i * 3 + 2] = petalSeed[i].z;
+  }
+  const petalGeo = new THREE.BufferGeometry();
+  petalGeo.setAttribute('position', new THREE.BufferAttribute(petalPos, 3));
+  const petals = new THREE.Points(petalGeo, new THREE.PointsMaterial({
+    map: petalTex(), size: 0.32, transparent: true, depthWrite: false, opacity: 0.9,
+  }));
+  scene.add(petals);
+
   function update(dt, t) {
+    // 花瓣飘落循环
+    for (let i = 0; i < PETALS; i++) {
+      const p = petalSeed[i];
+      p.y -= p.sp * dt;
+      p.x += Math.sin(t * 0.8 + p.ph) * dt * 0.6;
+      if (p.y < 0.1) {
+        p.y = 7 + Math.random() * 3;
+        p.x = -20 + Math.random() * 40;
+        p.z = -16 + Math.random() * 32;
+      }
+      petalPos[i * 3] = p.x;
+      petalPos[i * 3 + 1] = p.y;
+      petalPos[i * 3 + 2] = p.z;
+    }
+    petalGeo.attributes.position.needsUpdate = true;
+
     for (const c of clouds) {
       c.position.x += c.userData.speed * dt;
       if (c.position.x > 45) c.position.x = -45;
