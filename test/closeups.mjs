@@ -51,5 +51,19 @@ await page.evaluate(() => {
 await sleep(300);
 await page.screenshot({ path: 'test/closeup-basket.png' });
 
+// 4) 道具图标特写（兔子挪开，避免相机卡进模型）
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  G.bunny.group.position.set(7, 0, 6);
+  G.pickups.clear();
+  G.spawnPickup('water', -1.6, 0);
+  G.spawnPickup('fert', 0, 0);
+  G.spawnPickup('clock', 1.6, 0);
+  G.camera.position.set(0, 1.9, 5.2);
+  G.camera.lookAt(0, 1.1, 0);
+});
+await sleep(300);
+await page.screenshot({ path: 'test/closeup-pickups.png' });
+
 await browser.close();
 console.log('closeups done');

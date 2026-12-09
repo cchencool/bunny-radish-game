@@ -62,6 +62,10 @@ export function createMoleManager(scene) {
   let maxMoles = 2;
   function setMax(n) { maxMoles = n; }
 
+  // 鼹鼠拔萝卜时长倍率（与兔子拔取公式一致，由难度设置）
+  let pullTimeMult = 1;
+  function setPullTimeMult(m) { pullTimeMult = m; }
+
   function spawnMole(radishes) {
     if (moles.length >= maxMoles) return null;
     // 选一个没有鼹鼠占用的地洞
@@ -114,6 +118,8 @@ export function createMoleManager(scene) {
           const dist = Math.hypot(dx, dz);
           if (dist < 0.6) {
             m.state = 'stealing'; m.t = 0;
+            // 与兔子相同的拔取公式：按压数 * 0.18s * 难度倍率
+            m.pullTime = Math.max(1.2, m.target.type.presses * 0.18) * pullTimeMult;
             m.target.data.state = 'stolen';
             m.carry = m.target.data;
           } else {
@@ -125,9 +131,12 @@ export function createMoleManager(scene) {
           }
         }
       } else if (m.state === 'stealing') {
-        // 原地拔 0.8 秒
-        if (m.t > 0.8) {
+        // 原地拔萝卜：时长与兔子拔取一致，期间玩家可碰触吓跑它
+        m.mesh.rotation.z = Math.sin(m.t * 26) * 0.14;
+        m.mesh.position.y = Math.abs(Math.sin(m.t * 13)) * 0.08;
+        if (m.t > m.pullTime) {
           m.state = 'fleeing'; m.t = 0;
+          m.mesh.rotation.z = 0;
           onEvent('stolen', m.carry, m);
         }
       } else if (m.state === 'fleeing') {
@@ -176,5 +185,5 @@ export function createMoleManager(scene) {
     moles.length = 0;
   }
 
-  return { update, spawnMole, scareMole, clear, setMax, moles };
+  return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, moles };
 }

@@ -77,6 +77,7 @@ let pullMode = localStorage.getItem('bunnyRadishPullMode');
 if (pullMode !== 'mash' && pullMode !== 'hold') pullMode = 'mash';
 let pullTouchHold = false; // 手机按钮按住状态
 let holdSoundTimer = 0;
+const pressTimes = []; // 连按时间戳（1s 窗口），用于计算连按速度
 
 const GAME = {
   state: 'menu', // menu | playing | paused | over
@@ -150,10 +151,11 @@ function onPress() {
   if (GAME.state !== 'playing') return;
   if (PULL.active) {
     if (pullMode === 'mash') {
-      // 连按加进度
-      PULL.progress += 1 / PULL.pressNeeded;
+      // 记录连按节奏：基础均速自动上涨，连按越快加速越猛
+      const now = performance.now();
+      pressTimes.push(now);
+      while (pressTimes.length && now - pressTimes[0] > 1000) pressTimes.shift();
       audio.press();
-      if (PULL.progress >= 1) succeedPull();
     }
     // hold 模式由主循环检测按住状态，这里不处理
   } else {
@@ -180,7 +182,9 @@ function startPull(rad) {
   PULL.radish = rad;
   PULL.progress = 0.08;
   PULL.pressNeeded = Math.max(4, Math.round(rad.data.type.presses * DIFF.pressMult));
-  PULL.holdTime = Math.max(0.8, PULL.pressNeeded * 0.3) * DIFF.pullTimeMult; // 长按所需秒数
+  // 均速拔取时长：压缩品种间差距（大萝卜不再离谱地难拔）
+  PULL.holdTime = Math.max(1.2, rad.data.type.presses * 0.18) * DIFF.pressMult * DIFF.pullTimeMult;
+  pressTimes.length = 0;
   PULL.timeLeft = (4 + rad.data.type.presses * 0.28) * DIFF.pullTimeMult * (pullMode === 'hold' ? 1.4 : 1);
   rad.data.state = 'pulling';
   rad.data.pullProgress = 0;
@@ -409,6 +413,7 @@ function startGame() {
   moleTimer = 6;
   TUNING.growMult = DIFF.growMult;
   moles.setMax(DIFF.maxMoles);
+  moles.setPullTimeMult(DIFF.pullTimeMult);
   bunny.group.position.set(0, 0, 7);
   bunny.state.stunned = 0;
   endPull();
@@ -521,8 +526,8 @@ refreshDiffUI();
 
 // 拔萝卜方式选择
 const MODE_DESCS = {
-  mash: '连按空格（或狂点按钮）填满进度条，手速就是正义!',
-  hold: '按住空格（或按住按钮）蓄力，进度条持续上涨，松手会回落',
+  mash: '基础均速自动上涨，连按加速——按得越快拔得越快，手速就是正义!',
+  hold: '按住空格（或按住按钮）以均速蓄力，松手会回落，稳扎稳打',
 };
 function refreshModeUI() {
   document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === pullMode));
@@ -670,19 +675,27 @@ function updatePlaying(dt) {
   if (PULL.active) {
     PULL.timeLeft -= dt;
     if (pullMode === 'hold') {
-      // 长按蓄力：按住持续上涨，松手缓慢回落
+      // 长按蓄力：按住以均速上涨，松手缓慢回落
       const held = !!keys['Space'] || pullTouchHold;
       if (held) {
         PULL.progress += dt / PULL.holdTime;
         holdSoundTimer -= dt;
         if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.11; }
-        if (PULL.progress >= 1) { succeedPull(); }
       } else {
         PULL.progress = Math.max(0, PULL.progress - dt * 0.35);
       }
     } else {
-      PULL.progress = Math.max(0, PULL.progress - dt * 0.22); // 缓慢下滑
+      // 连点模式：基础均速自动上涨 + 连按加速（3 次/秒起加，12 次/秒封顶 2 倍）
+      const now = performance.now();
+      while (pressTimes.length && now - pressTimes[0] > 1000) pressTimes.shift();
+      const boost = Math.min(1, Math.max(0, (pressTimes.length - 3) / 9));
+      PULL.progress += (dt / PULL.holdTime) * (1 + boost);
+      if (boost > 0) {
+        holdSoundTimer -= dt;
+        if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.15; }
+      }
     }
+    if (PULL.active && PULL.progress >= 1) succeedPull();
     // succeedPull 可能已在本帧结束拔取，需重新检查
     if (PULL.active) {
       PULL.radish.data.pullProgress = PULL.progress;
@@ -822,4 +835,5 @@ animate();
 
 // 调试钩子（自动化测试用）
 window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
-  setPullMode: m => { pullMode = m; refreshModeUI(); } };
+  setPullMode: m => { pullMode = m; refreshModeUI(); },
+  spawnPickup: (k, x, z) => pickups.spawn(k, x, z) };
