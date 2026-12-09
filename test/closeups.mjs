@@ -90,5 +90,24 @@ await page.evaluate(() => {
 await page.screenshot({ path: 'test/closeup-mole.png' });
 console.log('mole stealing bar captured');
 
+// 6) 塞子：捡拾并塞住一个洞
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  G.corkDebug.give();
+  const b = G.moles.burrows.find(bb => !G.moles.isPlugged(bb.i));
+  G.bunny.group.position.set(b.x, 0, b.z + 0.4);
+});
+await sleep(300);
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  const b = G.moles.burrows.find(bb => G.moles.isPlugged(bb.i)) || G.moles.burrows[0];
+  G.bunny.group.position.set(b.x - 2.5, 0, b.z - 2.0); // 挪到洞背后，别挡镜头
+  G.camera.position.set(b.x + 2.6, 2.6, b.z + 3.4);
+  G.camera.lookAt(b.x, 0.4, b.z);
+});
+await sleep(300);
+await page.screenshot({ path: 'test/closeup-cork.png' });
+console.log('cork plugged captured');
+
 await browser.close();
 console.log('closeups done');

@@ -5,6 +5,7 @@ import { createRadish, TUNING } from './radish.js';
 import { createMoleManager } from './mole.js';
 import { createPickupManager } from './pickups.js';
 import { createFx } from './fx.js';
+import { toonMat, addOutline } from './theme.js';
 import { audio } from './audio.js';
 
 // ================= 基础 =================
@@ -37,6 +38,132 @@ let bunnySpin = 0;
 let dustTimer = 0;
 function shake(amp, dur) { shakeAmp = amp; shakeDur = dur; shakeTime = dur; }
 
+// ================= 塞子（堵鼹鼠洞） =================
+// 捡拾塞子 → 靠近未塞的洞自动塞住；被塞的洞不出鼹鼠。
+// 不变量：至少保留 2 个未塞的洞，否则鼹鼠把任意一个塞子推出来丢走。
+const cork = { carried: false, ground: null, spawnT: 6, flying: [] };
+const plugMeshes = moles.burrows.map(() => null);
+
+function buildCorkMesh() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.34, 10), toonMat(0xd9a066));
+  body.position.y = 0.17;
+  body.castShadow = true;
+  addOutline(body, 0.015);
+  g.add(body);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.035, 6, 14), toonMat(0x8f5f2e));
+  band.rotation.x = Math.PI / 2;
+  band.position.y = 0.26;
+  g.add(band);
+  return g;
+}
+
+function spawnCorkGround(x, z) {
+  if (cork.ground || cork.carried) return;
+  const mesh = buildCorkMesh();
+  mesh.position.set(x, 0.15, z);
+  scene.add(mesh);
+  cork.ground = { x, z, mesh, phase: Math.random() * 6 };
+}
+
+function plugBurrow(i) {
+  cork.carried = false;
+  dom.cork.classList.add('hidden');
+  moles.setPlugged(i, true);
+  const b = moles.burrows[i];
+  const mesh = buildCorkMesh();
+  mesh.position.set(b.x, 0.28, b.z);
+  scene.add(mesh);
+  plugMeshes[i] = mesh;
+  audio.tick();
+  spawnFloater(new THREE.Vector3(b.x, 1.4, b.z), '塞住！🔒', 'big');
+  // 不变量：open 洞 < 2 时鼹鼠推出一个塞子
+  if (moles.openBurrowCount() < 2) pushOutPlug();
+}
+
+function pushOutPlug() {
+  const idxs = moles.burrows.filter(b => moles.isPlugged(b.i)).map(b => b.i);
+  if (!idxs.length) return;
+  const i = idxs[Math.floor(Math.random() * idxs.length)];
+  const b = moles.burrows[i];
+  moles.setPlugged(i, false);
+  const mesh = plugMeshes[i];
+  plugMeshes[i] = null;
+  if (mesh) {
+    cork.flying.push({ mesh, sx: b.x, sz: b.z, tx: -10 + Math.random() * 20, tz: -7 + Math.random() * 14, t: 0 });
+  }
+  audio.mole();
+  spawnFloater(new THREE.Vector3(b.x, 1.6, b.z), '鼹鼠把塞子推出来了！', 'bad');
+}
+
+function updateCork(dt, t) {
+  // 被推出/飞行中的塞子
+  for (let i = cork.flying.length - 1; i >= 0; i--) {
+    const f = cork.flying[i];
+    f.t += dt / 0.7;
+    if (f.t >= 1) {
+      cork.flying.splice(i, 1);
+      if (!cork.ground && !cork.carried) {
+        f.mesh.position.set(f.tx, 0.15, f.tz);
+        cork.ground = { x: f.tx, z: f.tz, mesh: f.mesh, phase: 0 };
+      } else {
+        scene.remove(f.mesh);
+      }
+    } else {
+      const k = f.t;
+      f.mesh.position.x = f.sx + (f.tx - f.sx) * k;
+      f.mesh.position.z = f.sz + (f.tz - f.sz) * k;
+      f.mesh.position.y = 0.4 + Math.sin(k * Math.PI) * 1.6;
+      f.mesh.rotation.x += dt * 8;
+    }
+  }
+
+  if (cork.ground) {
+    const g = cork.ground;
+    g.mesh.position.y = 0.15 + Math.sin(t * 3 + g.phase) * 0.08;
+    g.mesh.rotation.y += dt * 1.5;
+    const d = Math.hypot(g.x - bunny.group.position.x, g.z - bunny.group.position.z);
+    if (d < 1.0 && !cork.carried) {
+      scene.remove(g.mesh);
+      cork.ground = null;
+      cork.carried = true;
+      audio.powerup();
+      spawnFloater(new THREE.Vector3(bunny.group.position.x, 2, bunny.group.position.z), '捡到塞子！', 'big');
+      dom.cork.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (!cork.carried) {
+    cork.spawnT -= dt;
+    if (cork.spawnT <= 0) {
+      cork.spawnT = 14 + Math.random() * 8;
+      spawnCorkGround(-11 + Math.random() * 22, -8 + Math.random() * 16);
+    }
+    return;
+  }
+
+  // 携带中：靠近未塞的洞自动塞住
+  const bp = bunny.group.position;
+  for (const b of moles.burrows) {
+    if (moles.isPlugged(b.i)) continue;
+    if (Math.hypot(b.x - bp.x, b.z - bp.z) < 1.1) { plugBurrow(b.i); break; }
+  }
+}
+
+function resetCork() {
+  cork.carried = false;
+  if (cork.ground) { scene.remove(cork.ground.mesh); cork.ground = null; }
+  for (const f of cork.flying) scene.remove(f.mesh);
+  cork.flying.length = 0;
+  cork.spawnT = 6;
+  for (let i = 0; i < plugMeshes.length; i++) {
+    if (plugMeshes[i]) { scene.remove(plugMeshes[i]); plugMeshes[i] = null; }
+    moles.setPlugged(i, false);
+  }
+  dom.cork.classList.add('hidden');
+}
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -49,6 +176,7 @@ const dom = {
   hud: $('hud'), score: $('hud-score'), best: $('hud-best'), time: $('hud-time'),
   combo: $('hud-combo'), comboN: $('hud-combo-n'),
   buff: $('hud-buff'), buffName: $('hud-buff-name'), buffT: $('hud-buff-t'),
+  cork: $('hud-cork'),
   pullUI: $('pull-ui'), pullBar: $('pull-bar'), pullName: $('pull-name'), pullLabel: $('pull-label'),
   floaters: $('floaters'),
   screenStart: $('screen-start'), screenPause: $('screen-pause'), screenOver: $('screen-over'),
@@ -420,6 +548,7 @@ function startGame() {
   moles.clear();
   pickups.clear();
   fx.clear();
+  resetCork();
   hitstop = 0; shakeTime = 0; fovT = 0; bunnySpin = 0;
   regrowQueue.length = 0;
   flyAnimations.length = 0;
@@ -765,6 +894,9 @@ function updatePlaying(dt) {
   // --- 道具 ---
   pickups.checkCollision(bunny.group.position);
   pickups.update(dt, elapsed, handlePickup);
+
+  // --- 塞子 ---
+  updateCork(dt, elapsed);
 }
 
 function animate() {
@@ -836,4 +968,10 @@ animate();
 // 调试钩子（自动化测试用）
 window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
-  spawnPickup: (k, x, z) => pickups.spawn(k, x, z) };
+  spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
+  corkDebug: {
+    spawn: (x, z) => spawnCorkGround(x, z),
+    give: () => { cork.carried = true; dom.cork.classList.remove('hidden'); },
+    state: () => ({ carried: cork.carried, ground: !!cork.ground, flying: cork.flying.length,
+      open: moles.openBurrowCount(), plugged: moles.pluggedCount() }),
+  } };

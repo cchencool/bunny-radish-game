@@ -52,6 +52,11 @@ body {
   animation: comboPop .25s;
 }
 @keyframes comboPop { from { transform: scale(1.6) rotate(-8deg); } to { transform: scale(1) rotate(0); } }
+#hud-cork {
+  display: inline-block; margin-top: 6px; padding: 3px 12px; font-size: 13px; font-weight: 800;
+  color: #6b4a35; background: var(--paper2); border: 2px solid var(--ink); border-radius: 999px;
+  box-shadow: 2px 2px 0 rgba(43, 35, 32, .6); animation: comboPop .25s;
+}
 #hud-buff {
   display: inline-block; margin-top: 6px; padding: 3px 12px; font-size: 14px; font-weight: 800; color: #fff;
   background: var(--leaf); border: 2px solid var(--ink); border-radius: 999px; box-shadow: 2px 2px 0 rgba(43,35,32,.6);

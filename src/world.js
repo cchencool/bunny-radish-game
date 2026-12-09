@@ -143,7 +143,8 @@ export function buildWorld(scene) {
       puff.scale.y = 0.65;
       cloud.add(puff);
     }
-    cloud.position.set(-30 + Math.random() * 60, 12 + Math.random() * 6, -25 + Math.random() * 35);
+    // 云只放在场地后方的天空带（z<-20），相机从 +z 方向看，永远挡不到菜地
+    cloud.position.set(-45 + Math.random() * 90, 10 + Math.random() * 8, -50 + Math.random() * 30);
     cloud.userData.speed = 0.3 + Math.random() * 0.5;
     scene.add(cloud);
     clouds.push(cloud);

@@ -257,6 +257,35 @@ try {
   console.log('   ✓ 鼹鼠从地洞钻出，偷取进度条正常');
   await page.evaluate(() => window.__GAME__.moles.clear());
 
+  console.log('9.7) 塞子堵洞机制…');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const p = G.bunny.group.position;
+    G.corkDebug.spawn(p.x + 0.3, p.z + 0.3);
+  });
+  await sleep(250);
+  const cs = await page.evaluate(() => window.__GAME__.corkDebug.state());
+  if (!cs.carried) throw new Error('塞子捡拾失败');
+  console.log('   ✓ 捡到塞子，HUD 徽章点亮');
+  for (let n = 0; n < 6; n++) {
+    const moved = await page.evaluate(() => {
+      const G = window.__GAME__;
+      if (!G.corkDebug.state().carried) G.corkDebug.give();
+      const b = G.moles.burrows.find(bb => !G.moles.isPlugged(bb.i));
+      if (!b) return false;
+      G.bunny.group.position.set(b.x, 0, b.z + 0.5);
+      return true;
+    });
+    if (!moved) break;
+    await sleep(160);
+  }
+  await sleep(1000);
+  const cs2 = await page.evaluate(() => window.__GAME__.corkDebug.state());
+  if (cs2.open < 2) throw new Error('塞子不变量破坏: open=' + cs2.open);
+  if (cs2.plugged > 4) throw new Error('塞子数超限: ' + cs2.plugged);
+  if (!cs2.ground && !cs2.flying) throw new Error('被推走的塞子未回到场地');
+  console.log(`   ✓ 堵洞与推出不变量正常（open=${cs2.open}, plugged=${cs2.plugged}）`);
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

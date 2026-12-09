@@ -23,8 +23,15 @@ export function createMoleManager(scene) {
     hole.rotation.x = -Math.PI / 2;
     hole.position.set(x, 0.33, z);
     scene.add(hole);
-    burrows.push({ x, z });
+    burrows.push({ x, z, i: burrows.length });
   }
+
+  // 塞子机制：被塞住的地洞不能出鼹鼠；始终保留至少 2 个open洞
+  const pluggedFlags = burrows.map(() => false);
+  function setPlugged(i, v) { pluggedFlags[i] = v; }
+  function isPlugged(i) { return pluggedFlags[i]; }
+  function openBurrowCount() { return pluggedFlags.reduce((s, v) => s + (v ? 0 : 1), 0); }
+  function pluggedCount() { return pluggedFlags.reduce((s, v) => s + (v ? 1 : 0), 0); }
 
   // 鼹鼠偷萝卜进度条（面向相机的 3D 条）
   function buildBar() {
@@ -92,14 +99,17 @@ export function createMoleManager(scene) {
   let maxMoles = 2;
   function setMax(n) { maxMoles = n; }
 
+  // 鼹鼠偷取整体放慢倍率
+  const MOLE_SLOW = 1.8;
+
   // 鼹鼠拔萝卜时长倍率（与兔子拔取公式一致，由难度设置）
   let pullTimeMult = 1;
   function setPullTimeMult(m) { pullTimeMult = m; }
 
   function spawnMole(radishes) {
     if (moles.length >= maxMoles) return null;
-    // 选一个没有鼹鼠占用的地洞
-    const free = burrows.filter(b => !moles.some(m => m.burrow === b));
+    // 选一个没有鼹鼠占用且没被塞住的地洞
+    const free = burrows.filter(b => !pluggedFlags[b.i] && !moles.some(m => m.burrow === b));
     if (!free.length) return null;
     const burrow = free[Math.floor(Math.random() * free.length)];
 
@@ -148,8 +158,8 @@ export function createMoleManager(scene) {
           const dist = Math.hypot(dx, dz);
           if (dist < 0.6) {
             m.state = 'stealing'; m.t = 0;
-            // 与兔子相同的拔取公式：按压数 * 0.18s * 难度倍率
-            m.pullTime = Math.max(1.2, m.target.data.type.presses * 0.18) * pullTimeMult;
+            // 拔取公式同兔子，但整体放慢（MOLE_SLOW），给玩家反应窗口
+            m.pullTime = Math.max(1.2, m.target.data.type.presses * 0.18) * pullTimeMult * MOLE_SLOW;
             m.target.data.state = 'stolen';
             m.carry = m.target.data;
             m.bar = buildBar();
@@ -227,5 +237,6 @@ export function createMoleManager(scene) {
     moles.length = 0;
   }
 
-  return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, moles };
+  return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, moles,
+    burrows, setPlugged, isPlugged, openBurrowCount, pluggedCount };
 }
