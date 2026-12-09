@@ -65,5 +65,30 @@ await page.evaluate(() => {
 await sleep(300);
 await page.screenshot({ path: 'test/closeup-pickups.png' });
 
+// 5) 鼹鼠偷萝卜 + 进度条
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  G.radishes.forEach(r => { r.data.growth = 1; r.data.state = 'ripe'; r.data.mark.visible = true; });
+  G.moles.clear();
+  G.moles.spawnMole(G.radishes);
+});
+let st = 'none';
+for (let i = 0; i < 100; i++) {
+  await sleep(100);
+  st = await page.evaluate(() => (window.__GAME__.moles.moles[0] || {}).state || 'none');
+  if (st === 'stealing') break;
+}
+if (st !== 'stealing') throw new Error('鼹鼠未进入偷取状态: ' + st);
+await sleep(400);
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  const m = G.moles.moles[0];
+  const p = m.mesh.position;
+  G.camera.position.set(p.x + 2.0, 2.0, p.z + 2.4);
+  G.camera.lookAt(p.x, 0.8, p.z);
+});
+await page.screenshot({ path: 'test/closeup-mole.png' });
+console.log('mole stealing bar captured');
+
 await browser.close();
 console.log('closeups done');

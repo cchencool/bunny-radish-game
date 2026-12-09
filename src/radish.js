@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { toonMat, addOutline, THEME } from './theme.js';
 
-// 萝卜品种表
+// 作物品种表（萝卜家族 + 其他蔬菜）
 export const RADISH_TYPES = {
-  red:    { name: '红萝卜', body: 0xe8443b, score: 10,  presses: 8,  growTime: 6,  scale: 1.0,  weight: 55 },
-  purple: { name: '紫萝卜', body: 0x9c5fc4, score: 20,  presses: 12, growTime: 9,  scale: 1.05, weight: 25 },
-  gold:   { name: '金萝卜', body: 0xffc53b, score: 50,  presses: 16, growTime: 12, scale: 1.1,  weight: 12 },
-  king:   { name: '萝卜王', body: 0xff8fab, score: 100, presses: 24, growTime: 15, scale: 1.5,  weight: 8 },
+  red:     { name: '红萝卜', crop: 'radish',  body: 0xe8443b, score: 10,  presses: 8,  growTime: 6,  scale: 1.0,  weight: 45 },
+  purple:  { name: '紫萝卜', crop: 'radish',  body: 0x9c5fc4, score: 20,  presses: 12, growTime: 9,  scale: 1.05, weight: 20 },
+  gold:    { name: '金萝卜', crop: 'radish',  body: 0xffc53b, score: 50,  presses: 16, growTime: 12, scale: 1.1,  weight: 10 },
+  king:    { name: '萝卜王', crop: 'radish',  body: 0xff8fab, score: 100, presses: 24, growTime: 15, scale: 1.5,  weight: 6 },
+  carrot:  { name: '胡萝卜', crop: 'carrot',  body: 0xff7a1a, score: 30,  presses: 14, growTime: 10, scale: 1.0,  weight: 12 },
+  cabbage: { name: '卷心菜', crop: 'cabbage', body: 0x7ec850, score: 25,  presses: 10, growTime: 8,  scale: 1.1,  weight: 12 },
 };
 
 function pickType() {
@@ -25,20 +27,40 @@ let radishId = 0;
 // 全局生长倍率（由难度设置）
 export const TUNING = { growMult: 1 };
 
-export function createRadish(x, z) {
-  const typeKey = pickType();
-  const type = RADISH_TYPES[typeKey];
-  const group = new THREE.Group();
-  group.position.set(x, 0, z);
+// 叶子组：茎 + 压扁叶片 + 叶芽，所有作物共用
+function addLeaves(plant, s, count) {
+  const stemMat = toonMat(THEME.leafDark);
+  const bladeMats = [toonMat(THEME.leaf), toonMat(THEME.leafLight)];
+  const leaves = [];
+  for (let i = 0; i < count; i++) {
+    const leaf = new THREE.Group();
+    const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+    const tilt = 0.35 + Math.random() * 0.35;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025 * s, 0.035 * s, 0.4 * s, 5), stemMat);
+    stem.position.y = 0.2 * s;
+    leaf.add(stem);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.13 * s, 0.62 * s, 6), bladeMats[i % 2]);
+    blade.scale.z = 0.4;
+    blade.position.y = 0.62 * s;
+    blade.castShadow = true;
+    leaf.add(blade);
+    const bud = new THREE.Mesh(new THREE.SphereGeometry(0.05 * s, 6, 5), bladeMats[(i + 1) % 2]);
+    bud.position.y = 0.92 * s;
+    leaf.add(bud);
+    leaf.position.set(Math.cos(ang) * 0.12 * s, 0.5 * s, Math.sin(ang) * 0.12 * s);
+    leaf.rotation.z = Math.cos(ang) * tilt;
+    leaf.rotation.x = -Math.sin(ang) * tilt;
+    plant.add(leaf);
+    leaves.push(leaf);
+  }
+  return leaves;
+}
 
-  const s = type.scale;
-
-  // 每根萝卜颜色微差，避免完全重复
-  const bodyColor = new THREE.Color(type.body).offsetHSL(
+// 萝卜身体：顶点色渐变（上品种色 → 下奶白）+ 根纹环
+function buildRadishBody(plant, s, colorHex) {
+  const bodyColor = new THREE.Color(colorHex).offsetHSL(
     (Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.06
   );
-
-  // 萝卜身体：顶点色渐变（上部品种色 → 下部奶白），更有真实萝卜感
   const bodyGeo = new THREE.SphereGeometry(0.42 * s, 18, 14);
   bodyGeo.scale(1, 1.35, 1);
   {
@@ -48,10 +70,9 @@ export function createRadish(x, z) {
     const cream = new THREE.Color(0xfff3e0);
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
-      const yNorm = pos.getY(i) / (0.42 * s * 1.35); // -1..1
-      const t = THREE.MathUtils.smoothstep(yNorm, -0.55, -0.05); // 0=奶白 1=品种色
+      const yNorm = pos.getY(i) / (0.42 * s * 1.35);
+      const t = THREE.MathUtils.smoothstep(yNorm, -0.55, -0.05);
       c.copy(cream).lerp(top, t);
-      // 加一点纵向条纹变化
       const stripe = 1 + Math.sin(Math.atan2(pos.getZ(i), pos.getX(i)) * 9) * 0.05;
       colors[i * 3] = c.r * stripe;
       colors[i * 3 + 1] = c.g * stripe;
@@ -63,15 +84,13 @@ export function createRadish(x, z) {
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true;
   addOutline(body, 0.02);
-  // 根部尖（奶白）
-  const tip = new THREE.Mesh(
-    new THREE.ConeGeometry(0.14 * s, 0.5 * s, 10),
-    toonMat(0xfff3e0)
-  );
+  plant.add(body);
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.14 * s, 0.5 * s, 10), toonMat(0xfff3e0));
   tip.rotation.x = Math.PI;
   tip.position.y = -0.72 * s;
   body.add(tip);
-  // 根纹环
+
   const ringMat = toonMat(bodyColor.clone().multiplyScalar(0.72));
   for (const [ry, rr] of [[0.18, 0.37], [-0.08, 0.32]]) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(rr * s, 0.014 * s, 6, 20), ringMat);
@@ -79,46 +98,78 @@ export function createRadish(x, z) {
     ring.position.y = ry * s;
     body.add(ring);
   }
+  return { bodyMat, bodyColor };
+}
 
-  const plant = new THREE.Group(); // 整体（身体+叶子），随生长缩放
+// 胡萝卜：橙色圆锥身
+function buildCarrotBody(plant, s, colorHex) {
+  const bodyColor = new THREE.Color(colorHex).offsetHSL(
+    (Math.random() - 0.5) * 0.03, 0, (Math.random() - 0.5) * 0.06
+  );
+  const bodyMat = toonMat(bodyColor);
+  const geo = new THREE.ConeGeometry(0.34 * s, 1.15 * s, 14);
+  const body = new THREE.Mesh(geo, bodyMat);
+  body.rotation.x = Math.PI; // 尖朝下
+  body.position.y = -0.15 * s;
+  body.castShadow = true;
+  addOutline(body, 0.02);
   plant.add(body);
-
-  // 叶子：茎 + 压扁的叶片，双层深浅绿
-  const stemMat = toonMat(THEME.leafDark);
-  const bladeMats = [
-    toonMat(THEME.leaf),
-    toonMat(THEME.leafLight),
-  ];
-  const leaves = [];
-  const leafCount = typeKey === 'king' ? 8 : 6;
-  for (let i = 0; i < leafCount; i++) {
-    const leaf = new THREE.Group();
-    const ang = (i / leafCount) * Math.PI * 2 + Math.random() * 0.4;
-    const tilt = 0.35 + Math.random() * 0.35;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025 * s, 0.035 * s, 0.4 * s, 5), stemMat);
-    stem.position.y = 0.2 * s;
-    leaf.add(stem);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.13 * s, 0.62 * s, 6), bladeMats[i % 2]);
-    blade.scale.z = 0.4;
-    blade.position.y = 0.62 * s;
-    blade.castShadow = true;
-    leaf.add(blade);
-    // 叶尖小亮片
-    const bud = new THREE.Mesh(new THREE.SphereGeometry(0.05 * s, 6, 5), bladeMats[(i + 1) % 2]);
-    bud.position.y = 0.92 * s;
-    leaf.add(bud);
-    leaf.position.set(Math.cos(ang) * 0.12 * s, 0.5 * s, Math.sin(ang) * 0.12 * s);
-    leaf.rotation.z = Math.cos(ang) * tilt;
-    leaf.rotation.x = -Math.sin(ang) * tilt;
-    plant.add(leaf);
-    leaves.push(leaf);
+  // 横向根纹
+  const ringMat = toonMat(bodyColor.clone().multiplyScalar(0.75));
+  for (const [ry, rr] of [[-0.15, 0.24], [-0.38, 0.16]]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(rr * s, 0.013 * s, 6, 16), ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = ry * s;
+    body.add(ring);
   }
+  return { bodyMat, bodyColor };
+}
+
+// 卷心菜：绿色球 + 外层包叶
+function buildCabbageBody(plant, s, colorHex) {
+  const bodyColor = new THREE.Color(colorHex).offsetHSL(
+    (Math.random() - 0.5) * 0.04, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.06
+  );
+  const bodyMat = toonMat(bodyColor);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.45 * s, 16, 12), bodyMat);
+  body.scale.y = 0.85;
+  body.position.y = 0.1 * s;
+  body.castShadow = true;
+  addOutline(body, 0.02);
+  plant.add(body);
+  const wrapMat = toonMat(bodyColor.clone().multiplyScalar(0.8));
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + 0.5;
+    const wrap = new THREE.Mesh(new THREE.SphereGeometry(0.3 * s, 10, 8), wrapMat);
+    wrap.scale.set(1, 0.8, 0.7);
+    wrap.position.set(Math.cos(ang) * 0.28 * s, 0.02 * s, Math.sin(ang) * 0.28 * s);
+    wrap.rotation.y = -ang;
+    plant.add(wrap);
+  }
+  return { bodyMat, bodyColor };
+}
+
+export function createRadish(x, z) {
+  const typeKey = pickType();
+  const type = RADISH_TYPES[typeKey];
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+
+  const s = type.scale;
+  const plant = new THREE.Group(); // 整体（身体+叶子），随生长缩放
+
+  let bodyMat, bodyColor;
+  if (type.crop === 'carrot') {
+    ({ bodyMat, bodyColor } = buildCarrotBody(plant, s, type.body));
+  } else if (type.crop === 'cabbage') {
+    ({ bodyMat, bodyColor } = buildCabbageBody(plant, s, type.body));
+  } else {
+    ({ bodyMat, bodyColor } = buildRadishBody(plant, s, type.body));
+  }
+  const leaves = addLeaves(plant, s, type.crop === 'king' ? 8 : 6);
 
   // 土堆（圆丘状）
-  const dirt = new THREE.Mesh(
-    new THREE.SphereGeometry(0.6 * s, 14, 10),
-    toonMat(THEME.soilDark)
-  );
+  const dirt = new THREE.Mesh(new THREE.SphereGeometry(0.6 * s, 14, 10), toonMat(THEME.soilDark));
   dirt.scale.y = 0.32;
   dirt.position.y = 0.02;
   dirt.receiveShadow = true;
@@ -155,22 +206,21 @@ export function createRadish(x, z) {
     leaves,
     mark,
     x, z,
-    growth: 0,          // 0..1
-    state: 'growing',   // growing | ripe | pulling | pulled | stolen
-    pullProgress: 0,    // 0..1
+    growth: Math.random() * 0.85, // 零散起始，避免同步成熟
+    growMult: 0.65 + Math.random() * 0.7, // 个体生长速度差异
+    state: 'growing',
+    pullProgress: 0,
     swayPhase: Math.random() * Math.PI * 2,
     regrowTimer: 0,
   };
-
-  // 初始随机生长进度，避免开局全是小芽
-  data.growth = 0.15 + Math.random() * 0.5;
+  if (data.growth >= 1) data.state = 'ripe';
 
   function update(dt, t) {
-    // 已拔起（飞行动画中）/被偷走的萝卜：视觉由外部动画接管，这里不能覆盖其缩放与位置
+    // 已拔起/被偷走的萝卜：视觉由外部动画接管
     if (data.state === 'pulled' || data.state === 'stolen' || data.state === 'stolen-gone') return;
     if (data.state === 'growing') {
       bodyMat.emissiveIntensity = 0;
-      data.growth = Math.min(1, data.growth + dt / (type.growTime * TUNING.growMult));
+      data.growth = Math.min(1, data.growth + dt / (type.growTime * TUNING.growMult * data.growMult));
       if (data.growth >= 1) {
         data.state = 'ripe';
         mark.visible = true;
@@ -181,7 +231,6 @@ export function createRadish(x, z) {
     plant.position.y = 0.1 + visScale * 0.35;
 
     if (data.state === 'ripe') {
-      // 成熟后轻轻摇摆 + 标记浮动 + 品种色微光呼吸
       bodyMat.emissive.copy(bodyColor);
       bodyMat.emissiveIntensity = 0.10 + Math.sin(t * 3 + data.swayPhase) * 0.05;
       data.swayPhase += dt * 2.4;
@@ -189,17 +238,11 @@ export function createRadish(x, z) {
       mark.position.y = 1.7 * s + Math.sin(t * 3 + data.swayPhase) * 0.12;
       mark.material.opacity = 0.7 + Math.sin(t * 4) * 0.3;
     } else if (data.state === 'pulling') {
-      // 被拉时剧烈晃动
       bodyMat.emissiveIntensity = 0.25;
       bodyMat.emissive.copy(bodyColor);
       data.swayPhase += dt * 22;
       plant.rotation.z = Math.sin(data.swayPhase) * 0.16 * (1 - data.pullProgress * 0.5);
-      plant.position.y += 0.004 * data.pullProgress; // 慢慢被拔出
-      mark.visible = false;
-    } else if (data.state === 'pulled') {
-      mark.visible = false;
-      // 拔起动画由 main 处理（飞行消失），这里逐渐隐藏
-    } else if (data.state === 'stolen') {
+      plant.position.y += 0.004 * data.pullProgress;
       mark.visible = false;
     }
   }
@@ -207,14 +250,20 @@ export function createRadish(x, z) {
   function reset() {
     data.state = 'growing';
     data.growth = 0;
+    data.growMult = 0.65 + Math.random() * 0.7; // 重长也随机
     data.pullProgress = 0;
     bodyMat.emissiveIntensity = 0;
     plant.visible = true;
     plant.scale.setScalar(0.25);
     plant.position.y = 0.1;
-    plant.rotation.set(0, 0, 0); // 清除飞行动画残留的旋转
+    plant.rotation.set(0, 0, 0);
     mark.visible = false;
   }
+
+  // 初始即成熟的直接显示
+  plant.scale.setScalar(0.25 + data.growth * 0.75);
+  plant.position.y = 0.1 + (0.25 + data.growth * 0.75) * 0.35;
+  if (data.state === 'ripe') mark.visible = true;
 
   return { data, update, reset, mesh: group };
 }

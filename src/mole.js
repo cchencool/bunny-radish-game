@@ -10,13 +10,43 @@ export function createMoleManager(scene) {
   const burrowSpots = [
     [-11, -8], [11, -8], [-11, 8], [11, 8], [0, -9], [0, 9],
   ];
-  const holeMat = new THREE.MeshBasicMaterial({ color: 0x2e1d10 });
+  // 地洞 = 土丘 + 抬高到田垄之上的洞眼，保证任何位置都看得见洞
+  const holeMat = new THREE.MeshBasicMaterial({ color: 0x241608 });
+  const moundMat = toonMat(THEME.soilDark);
   for (const [x, z] of burrowSpots) {
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), holeMat);
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 8), moundMat);
+    mound.scale.y = 0.4;
+    mound.position.set(x, 0.1, z);
+    mound.receiveShadow = true;
+    scene.add(mound);
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), holeMat);
     hole.rotation.x = -Math.PI / 2;
-    hole.position.set(x, 0.13, z);
+    hole.position.set(x, 0.33, z);
     scene.add(hole);
     burrows.push({ x, z });
+  }
+
+  // 鼹鼠偷萝卜进度条（面向相机的 3D 条）
+  function buildBar() {
+    const g = new THREE.Group();
+    const bg = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.16),
+      new THREE.MeshBasicMaterial({ color: 0x2b2320, transparent: true, opacity: 0.85, depthTest: false })
+    );
+    const fillGeo = new THREE.PlaneGeometry(0.87, 0.09);
+    fillGeo.translate(0.435, 0, 0); // 原点移到左缘，scale.x 即进度
+    const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({
+      color: 0xff8a2a, depthTest: false, transparent: true,
+    }));
+    fill.position.set(-0.435, 0, 0.01);
+    bg.renderOrder = 999;
+    fill.renderOrder = 1000;
+    g.add(bg, fill);
+    g.userData.fill = fill;
+    return g;
+  }
+  function removeBar(m) {
+    if (m.bar) { scene.remove(m.bar); m.bar = null; }
   }
 
   function buildMoleMesh() {
@@ -90,8 +120,8 @@ export function createMoleManager(scene) {
     return mole;
   }
 
-  // radishes: 场上萝卜数组（含 data）; 返回事件列表
-  function update(dt, t, radishes, onEvent) {
+  // radishes: 场上萝卜数组（含 data）; camera 用于偷取进度条朝向
+  function update(dt, t, radishes, onEvent, camera) {
     for (let i = moles.length - 1; i >= 0; i--) {
       const m = moles[i];
       m.t += dt;
@@ -119,9 +149,11 @@ export function createMoleManager(scene) {
           if (dist < 0.6) {
             m.state = 'stealing'; m.t = 0;
             // 与兔子相同的拔取公式：按压数 * 0.18s * 难度倍率
-            m.pullTime = Math.max(1.2, m.target.type.presses * 0.18) * pullTimeMult;
+            m.pullTime = Math.max(1.2, m.target.data.type.presses * 0.18) * pullTimeMult;
             m.target.data.state = 'stolen';
             m.carry = m.target.data;
+            m.bar = buildBar();
+            scene.add(m.bar);
           } else {
             pos.x += (dx / dist) * m.speed * dt;
             pos.z += (dz / dist) * m.speed * dt;
@@ -134,9 +166,18 @@ export function createMoleManager(scene) {
         // 原地拔萝卜：时长与兔子拔取一致，期间玩家可碰触吓跑它
         m.mesh.rotation.z = Math.sin(m.t * 26) * 0.14;
         m.mesh.position.y = Math.abs(Math.sin(m.t * 13)) * 0.08;
+        // 进度条：面向相机，随拔取进度填充
+        if (m.bar && camera) {
+          const pr = Math.min(1, m.t / m.pullTime);
+          m.bar.position.set(pos.x, pos.y + 1.25, pos.z);
+          m.bar.quaternion.copy(camera.quaternion);
+          m.bar.userData.fill.scale.x = Math.max(0.001, pr);
+          m.bar.userData.fill.material.color.setHex(pr > 0.7 ? 0xffd43b : 0xff8a2a);
+        }
         if (m.t > m.pullTime) {
           m.state = 'fleeing'; m.t = 0;
           m.mesh.rotation.z = 0;
+          removeBar(m);
           onEvent('stolen', m.carry, m);
         }
       } else if (m.state === 'fleeing') {
@@ -177,11 +218,12 @@ export function createMoleManager(scene) {
     if (mole.state === 'scared' || mole.state === 'fleeing') return false;
     mole.state = 'scared';
     mole.t = 0;
+    removeBar(mole);
     return true;
   }
 
   function clear() {
-    for (const m of moles) scene.remove(m.mesh);
+    for (const m of moles) { removeBar(m); scene.remove(m.mesh); }
     moles.length = 0;
   }
 

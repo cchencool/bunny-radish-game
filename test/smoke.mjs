@@ -235,6 +235,28 @@ try {
   if (outlineCount < 50) throw new Error('描边网格数量过低: ' + outlineCount);
   console.log(`   ✓ 场景含 ${outlineCount} 个反向壳描边网格`);
 
+  console.log('9.6) 鼹鼠从洞拔出并带进度条偷取…');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.radishes.forEach(r => { r.data.growth = 1; r.data.state = 'ripe'; });
+    G.moles.clear();
+    G.moles.spawnMole(G.radishes);
+  });
+  let mst = 'none';
+  for (let i = 0; i < 100; i++) {
+    await sleep(100);
+    mst = await page.evaluate(() => (window.__GAME__.moles.moles[0] || {}).state || 'none');
+    if (mst === 'stealing') break;
+  }
+  if (mst !== 'stealing') throw new Error('鼹鼠未进入偷取状态: ' + mst);
+  const barOk = await page.evaluate(() => {
+    const m = window.__GAME__.moles.moles[0];
+    return !!m.bar && m.pullTime > 0;
+  });
+  if (!barOk) throw new Error('偷取进度条未生成或时长为 0');
+  console.log('   ✓ 鼹鼠从地洞钻出，偷取进度条正常');
+  await page.evaluate(() => window.__GAME__.moles.clear());
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

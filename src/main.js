@@ -759,7 +759,7 @@ function updatePlaying(dt) {
     }
     moleTimer = DIFF.moleGap[0] + Math.random() * (DIFF.moleGap[1] - DIFF.moleGap[0]);
   }
-  moles.update(dt, elapsed, radishes, handleMoleEvent);
+  moles.update(dt, elapsed, radishes, handleMoleEvent, camera);
   checkMoleCollision();
 
   // --- 道具 ---
