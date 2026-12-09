@@ -1,0 +1,234 @@
+// 无头浏览器冒烟测试：加载页面 → 开始游戏 → 模拟移动/拔萝卜 → 校验得分与截图
+import puppeteer from 'puppeteer-core';
+
+const URL = 'http://127.0.0.1:8788/';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const browser = await puppeteer.launch({
+  executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  headless: 'new',
+  args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-gl=angle', '--window-size=1280,800'],
+  defaultViewport: { width: 1280, height: 800 },
+});
+
+const errors = [];
+try {
+  const page = await browser.newPage();
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+
+  console.log('1) 加载页面…');
+  await page.goto(URL, { waitUntil: 'networkidle0', timeout: 20000 });
+  await page.waitForFunction('window.__GAME__ !== undefined', { timeout: 10000 });
+  console.log('   ✓ 游戏初始化完成, WebGL renderer:', await page.evaluate(() => !!document.querySelector('canvas')));
+
+  console.log('2) 截图主菜单…');
+  await sleep(800);
+  await page.screenshot({ path: 'test/menu.png' });
+
+  console.log('2.5) 难度选择 UI…');
+  await page.click('.diff-btn[data-diff="hard"]');
+  let desc = await page.$eval('#diff-desc', el => el.textContent);
+  if (!desc.includes('60')) throw new Error('困难难度描述未更新: ' + desc);
+  let activeDiff = await page.$eval('.diff-btn.active', el => el.dataset.diff);
+  if (activeDiff !== 'hard') throw new Error('难度按钮未激活');
+  await page.click('.diff-btn[data-diff="normal"]');
+  activeDiff = await page.$eval('.diff-btn.active', el => el.dataset.diff);
+  if (activeDiff !== 'normal') throw new Error('难度切换失败');
+  // 拔萝卜方式切换
+  await page.click('.mode-btn[data-mode="hold"]');
+  desc = await page.$eval('#mode-desc', el => el.textContent);
+  if (!desc.includes('按住')) throw new Error('长按模式描述未更新: ' + desc);
+  await page.click('.mode-btn[data-mode="mash"]');
+  console.log('   ✓ 难度切换正常，拔萝卜方式切换正常');
+
+  console.log('3) 点击开始…');
+  await page.click('#btn-start');
+  await sleep(500);
+  let state = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (state !== 'playing') throw new Error('游戏未进入 playing 状态: ' + state);
+  console.log('   ✓ 进入游戏');
+
+  console.log('4) 模拟移动（按住 D 键 0.6s）…');
+  const posBefore = await page.evaluate(() => ({ ...window.__GAME__.bunny.group.position }));
+  await page.keyboard.down('KeyD');
+  await sleep(600);
+  await page.keyboard.up('KeyD');
+  const posAfter = await page.evaluate(() => ({ ...window.__GAME__.bunny.group.position }));
+  const moved = Math.hypot(posAfter.x - posBefore.x, posAfter.z - posBefore.z);
+  if (moved < 0.5) throw new Error('兔子没有移动, 位移=' + moved);
+  console.log(`   ✓ 兔子移动了 ${moved.toFixed(2)} 米`);
+
+  console.log('4.5) 防穿模：兔子不应穿过萝卜土堆…');
+  const col = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes.find(r => r.data.x > 0 && r.data.z > 0) || G.radishes[0];
+    window.__col = { x: r.data.x, z: r.data.z };
+    G.bunny.group.position.set(r.data.x - 1.8, 0, r.data.z);
+    return window.__col;
+  });
+  await page.keyboard.down('KeyD'); // 朝萝卜方向移动
+  let minDist = 999;
+  for (let i = 0; i < 14; i++) {
+    await sleep(60);
+    const d = await page.evaluate(() => {
+      const p = window.__GAME__.bunny.group.position;
+      return Math.hypot(p.x - window.__col.x, p.z - window.__col.z);
+    });
+    minDist = Math.min(minDist, d);
+  }
+  await page.keyboard.up('KeyD');
+  // 成熟萝卜碰撞半径约 0.45~0.75*scale，允许少量重叠容差
+  if (minDist < 0.35) throw new Error(`兔子穿过了萝卜土堆! 最近距离=${minDist.toFixed(2)}`);
+  console.log(`   ✓ 兔子被土堆挡住，最近距离 ${minDist.toFixed(2)} 米`);
+
+  console.log('5) 强制一根萝卜成熟， teleport 到旁边并连按空格拔萝卜…');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes.find(r => r.data.state === 'ripe') || G.radishes[0];
+    r.data.growth = 1; r.data.state = 'ripe'; r.data.mark.visible = true;
+    G.bunny.group.position.set(r.data.x + 0.8, 0, r.data.z);
+    window.__target = r.data.type.name;
+  });
+  await sleep(200);
+  // 第一下开始拔，后续连按直到成功
+  for (let i = 0; i < 40; i++) {
+    const pulling = await page.evaluate(() => window.__GAME__.PULL.active);
+    if (!pulling) await page.keyboard.press('Space');
+    else await page.keyboard.press('Space');
+    await sleep(60);
+    const done = await page.evaluate(() => window.__GAME__.GAME.radishCount > 0);
+    if (done) break;
+  }
+  const result = await page.evaluate(() => ({
+    score: window.__GAME__.GAME.score,
+    count: window.__GAME__.GAME.radishCount,
+    combo: window.__GAME__.GAME.maxCombo,
+    target: window.__target,
+  }));
+  if (result.count < 1) throw new Error('拔萝卜失败，得分为 ' + result.score);
+  console.log(`   ✓ 成功拔起 [${result.target}]，得分=${result.score}，萝卜数=${result.count}`);
+
+  console.log('5.5) 拔起动画：萝卜应飞起缩小，而非以原大小留在坑里…');
+  let maxY = 0;
+  for (let i = 0; i < 8; i++) {
+    await sleep(90);
+    const y = await page.evaluate(() => {
+      const r = window.__GAME__.radishes.find(r => r.data.state === 'pulled');
+      return r ? r.data.plant.position.y : -1;
+    });
+    if (y > maxY) maxY = y;
+    if (maxY > 0.8) break;
+  }
+  if (maxY <= 0.8) throw new Error(`拔起的萝卜没有飞起（疑似穿回坑里）: 最大高度=${maxY.toFixed(2)}`);
+  console.log(`   ✓ 萝卜飞起至高度 ${maxY.toFixed(2)} 并缩小消失`);
+
+  console.log('6) 截图游戏画面…');
+  await sleep(400);
+  await page.screenshot({ path: 'test/gameplay.png' });
+
+  console.log('6.5) 拔萝卜中按移动键应取消拔萝卜并立即移动…');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes.find(r => r.data.state === 'ripe') || G.radishes[0];
+    r.data.growth = 1; r.data.state = 'ripe';
+    G.bunny.group.position.set(r.data.x + 0.8, 0, r.data.z);
+    G.GAME.radishCount = 0;
+  });
+  await sleep(150);
+  await page.keyboard.press('Space');
+  await sleep(120);
+  let pulling = await page.evaluate(() => window.__GAME__.PULL.active);
+  if (!pulling) throw new Error('未能进入拔萝卜状态');
+  const xBefore = await page.evaluate(() => window.__GAME__.bunny.group.position.x);
+  await page.keyboard.down('KeyD');
+  await sleep(350);
+  await page.keyboard.up('KeyD');
+  const after = await page.evaluate(() => ({
+    pulling: window.__GAME__.PULL.active,
+    x: window.__GAME__.bunny.group.position.x,
+  }));
+  if (after.pulling) throw new Error('拔萝卜中按 D 未取消拔萝卜（用户反馈的按键冲突）');
+  if (after.x <= xBefore + 0.3) throw new Error('取消拔萝卜后未按 D 移动');
+  console.log('   ✓ 拔萝卜中按 D 立即取消并右移', (after.x - xBefore).toFixed(2), '米');
+
+  console.log('6.6) 长按蓄力模式…');
+  await page.evaluate(() => window.__GAME__.setPullMode('hold'));
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes.find(r => r.data.typeKey === 'red') || G.radishes[0];
+    r.data.growth = 1; r.data.state = 'ripe'; r.data.mark.visible = true;
+    G.bunny.group.position.set(r.data.x + 0.8, 0, r.data.z);
+    G.GAME.radishCount = 0;
+  });
+  await sleep(150);
+  await page.keyboard.press('Space'); // 开始拔
+  await sleep(120);
+  pulling = await page.evaluate(() => window.__GAME__.PULL.active);
+  if (!pulling) throw new Error('长按模式未能进入拔萝卜状态');
+  // 按住 → 进度上涨（断言增量，红萝卜 holdTime≈2.4s）
+  const progBefore = await page.evaluate(() => window.__GAME__.PULL.progress);
+  await page.keyboard.down('Space');
+  await sleep(500);
+  const progHeld = await page.evaluate(() => window.__GAME__.PULL.progress);
+  if (progHeld - progBefore < 0.1) throw new Error(`长按时进度上涨不足: ${progBefore} → ${progHeld}`);
+  // 松手 → 进度回落
+  await page.keyboard.up('Space');
+  await sleep(500);
+  const progReleased = await page.evaluate(() => window.__GAME__.PULL.progress);
+  if (progReleased >= progHeld) throw new Error('松手后进度未回落');
+  // 再次按住直到拔起
+  await page.keyboard.down('Space');
+  let holdOk = false;
+  for (let i = 0; i < 80; i++) {
+    await sleep(100);
+    holdOk = await page.evaluate(() => window.__GAME__.GAME.radishCount > 0);
+    if (holdOk) break;
+  }
+  await page.keyboard.up('Space');
+  if (!holdOk) throw new Error('长按模式最终未能拔起萝卜');
+  await page.evaluate(() => window.__GAME__.setPullMode('mash'));
+  console.log('   ✓ 长按上涨/松手回落/蓄力拔起 全部正常');
+
+  console.log('7) 测试暂停/恢复…');
+  await page.keyboard.press('KeyP');
+  await sleep(200);
+  state = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (state !== 'paused') throw new Error('暂停失败: ' + state);
+  await page.keyboard.press('KeyP');
+  await sleep(200);
+  state = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (state !== 'playing') throw new Error('恢复失败: ' + state);
+  console.log('   ✓ 暂停/恢复正常');
+
+  console.log('8) 测试游戏结束流程…');
+  await page.evaluate(() => { window.__GAME__.GAME.timeLeft = 0.05; });
+  await sleep(600);
+  state = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (state !== 'over') throw new Error('未进入 over 状态: ' + state);
+  const overVisible = await page.evaluate(() => !document.getElementById('screen-over').classList.contains('hidden'));
+  if (!overVisible) throw new Error('结束界面未显示');
+  await page.screenshot({ path: 'test/gameover.png' });
+  console.log('   ✓ 结束界面正常');
+
+  console.log('9) 再来一局…');
+  await page.click('#btn-retry');
+  await sleep(300);
+  state = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (state !== 'playing') throw new Error('重开失败: ' + state);
+  console.log('   ✓ 重开正常');
+
+  if (errors.length) {
+    console.log('\n⚠ 页面错误:');
+    errors.forEach(e => console.log('   ' + e));
+    process.exitCode = 1;
+  } else {
+    console.log('\n✅ 全部测试通过，无 JS 错误');
+  }
+} catch (e) {
+  console.error('\n❌ 测试失败:', e.message);
+  if (errors.length) errors.forEach(x => console.error('  page error:', x));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

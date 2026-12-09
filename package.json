@@ -1,0 +1,23 @@
+{
+  "name": "bunny-radish-game",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test/smoke.mjs",
+    "build": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --minify && sed 's|./dist/bundle.js|./bundle.js|' index.html > dist/index.html && cp style.css dist/",
+    "dev": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --watch",
+    "serve": "python3 -m http.server 8788 --directory dist"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^26.0.0"
+  }
+}

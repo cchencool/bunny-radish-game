@@ -1,0 +1,94 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #87ceeb; }
+body { font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#app { position: relative; width: 100%; height: 100%; }
+#game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+/* 暗角，聚焦画面中心 */
+#app::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 5;
+  background: radial-gradient(ellipse at center, transparent 62%, rgba(20, 40, 20, 0.28) 100%); }
+.hidden { display: none !important; }
+
+/* ---------- HUD ---------- */
+#hud { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 14px 16px; pointer-events: none; z-index: 10; }
+.hud-panel { background: rgba(255,255,255,.85); backdrop-filter: blur(8px); border-radius: 18px; padding: 8px 16px;
+  box-shadow: 0 6px 18px rgba(30, 60, 30, .18), inset 0 0 0 2px rgba(255,255,255,.6); }
+.hud-row { display: flex; align-items: center; gap: 6px; font-size: 26px; font-weight: 800; color: #e8590c; }
+.hud-row.small { font-size: 14px; color: #999; font-weight: 600; }
+.hud-icon { font-size: .9em; }
+.hud-center { text-align: center; min-width: 120px; }
+#hud-time { font-size: 34px; font-weight: 900; color: #364fc7; font-variant-numeric: tabular-nums; }
+#hud-time.low { color: #e03131; animation: pulse .6s infinite alternate; }
+@keyframes pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
+#hud-combo { display: inline-block; margin-top: 4px; padding: 2px 12px; font-size: 16px; font-weight: 800; color: #fff;
+  background: linear-gradient(180deg, #ffa94d, #f76707); border-radius: 999px; box-shadow: 0 3px 8px rgba(247, 103, 7, .45);
+  animation: comboPop .25s; }
+@keyframes comboPop { from { transform: scale(1.6); } to { transform: scale(1); } }
+#hud-buff { margin-top: 2px; font-size: 14px; font-weight: 700; color: #2b8a3e; }
+.hud-right { display: flex; gap: 8px; pointer-events: auto; }
+.hud-right button { width: 42px; height: 42px; border: none; border-radius: 12px; background: rgba(255,255,255,.85); font-size: 20px; cursor: pointer; box-shadow: 0 3px 10px rgba(0,0,0,.12); }
+.hud-right button:active { transform: scale(.92); }
+.hud-right button:hover { background: #fff; }
+
+/* ---------- 拔萝卜 UI ---------- */
+#pull-ui { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); width: min(420px, 80vw); text-align: center; z-index: 10; pointer-events: none; }
+#pull-label { font-size: 18px; font-weight: 800; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.4); margin-bottom: 8px; animation: pulse .5s infinite alternate; }
+#pull-bar-wrap { height: 26px; background: rgba(0,0,0,.4); border-radius: 13px; overflow: hidden; border: 3px solid #fff; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+#pull-bar { height: 100%; width: 0%; border-radius: 10px; transition: width .06s linear;
+  background: repeating-linear-gradient(-45deg, #ffa94d 0 12px, #ff8b3d 12px 24px);
+  background-size: 34px 100%; animation: barMove .5s linear infinite; }
+@keyframes barMove { from { background-position: 0 0; } to { background-position: 34px 0; } }
+#pull-bar.hot { background: repeating-linear-gradient(-45deg, #ffe066 0 12px, #ffa94d 12px 24px); background-size: 34px 100%; box-shadow: 0 0 14px #ffd43b inset; }
+#pull-name { margin-top: 6px; font-size: 15px; font-weight: 700; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.5); }
+
+/* ---------- 飘字 ---------- */
+#floaters { position: absolute; inset: 0; pointer-events: none; z-index: 12; overflow: hidden; }
+.floater { position: absolute; font-weight: 900; font-size: 22px; color: #fff; text-shadow: 0 2px 0 #e8590c, 0 4px 10px rgba(0,0,0,.3); transform: translate(-50%, -50%); animation: floatUp 1s ease-out forwards; white-space: nowrap; }
+.floater.big { font-size: 30px; color: #ffe066; text-shadow: 0 2px 0 #b07300, 0 4px 12px rgba(0,0,0,.35); }
+.floater.bad { color: #ffc9c9; text-shadow: 0 2px 0 #a61e1e, 0 4px 10px rgba(0,0,0,.3); }
+@keyframes floatUp { 0% { opacity: 0; margin-top: 10px; } 15% { opacity: 1; } 100% { opacity: 0; margin-top: -70px; } }
+
+/* ---------- 屏幕 ---------- */
+.screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(30, 50, 80, .45); backdrop-filter: blur(4px); z-index: 20; }
+.card { background: linear-gradient(180deg, #fffdf5, #fff3e0); border-radius: 24px; padding: 28px 34px; width: min(520px, 92vw); max-height: 92vh; overflow-y: auto; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.35); border: 4px solid #ffd8a8; }
+.card h1 { font-size: 34px; color: #d9480f; margin-bottom: 4px; letter-spacing: 2px; }
+.title-bunny { font-size: 64px; animation: bounce 1.2s infinite; }
+@keyframes bounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+.subtitle { color: #a58363; font-size: 13px; margin-bottom: 14px; letter-spacing: 1px; }
+.rules { text-align: left; background: rgba(255,255,255,.7); border-radius: 14px; padding: 12px 16px; margin-bottom: 18px; }
+.rules p { font-size: 14px; color: #5c4a3a; line-height: 1.9; }
+.diff-label { font-size: 14px; font-weight: 700; color: #a08b74; margin-bottom: 8px; }
+.diff-row { display: flex; gap: 10px; margin-bottom: 6px; }
+.diff-btn, .mode-btn { flex: 1; padding: 10px 4px; font-size: 16px; font-weight: 800; color: #a58363;
+  background: rgba(255,255,255,.75); border: 2px solid #e0c9a6; border-radius: 14px; cursor: pointer;
+  transition: all .12s; font-family: inherit; }
+.diff-btn:hover, .mode-btn:hover { transform: translateY(-2px); }
+.diff-btn.active, .mode-btn.active { color: #fff; background: linear-gradient(180deg, #ff922b, #e8590c); border-color: #b34700;
+  box-shadow: 0 4px 0 #b34700, 0 6px 14px rgba(232, 89, 12, .35); }
+.diff-desc { font-size: 13px; color: #b08d68; font-weight: 600; margin-bottom: 14px; min-height: 18px; }
+
+.btn-big { display: block; width: 100%; padding: 14px; font-size: 22px; font-weight: 800; color: #fff; background: linear-gradient(180deg, #ff922b, #e8590c); border: none; border-radius: 16px; cursor: pointer; box-shadow: 0 6px 0 #b34700, 0 10px 20px rgba(0,0,0,.2); transition: transform .08s; }
+.btn-big:active { transform: translateY(4px); box-shadow: 0 2px 0 #b34700; }
+.btn-ghost { display: block; width: 100%; margin-top: 10px; padding: 10px; font-size: 16px; font-weight: 700; color: #a58363; background: transparent; border: 2px solid #e0c9a6; border-radius: 14px; cursor: pointer; }
+.tip { margin-top: 12px; font-size: 13px; color: #b08d68; font-weight: 600; }
+.over-stats { display: flex; justify-content: space-around; margin: 16px 0 6px; }
+.stat-num { font-size: 34px; font-weight: 900; color: #e8590c; }
+.stat-label { font-size: 13px; color: #a08b74; font-weight: 600; }
+.rank { font-size: 20px; font-weight: 800; color: #d9480f; margin: 8px 0; }
+
+/* ---------- 移动端控制 ---------- */
+#touch-controls { position: absolute; inset: 0; pointer-events: none; z-index: 11; }
+#joystick-zone { position: absolute; left: 0; bottom: 0; width: 45%; height: 55%; pointer-events: auto; }
+#joystick-base { position: absolute; width: 120px; height: 120px; border-radius: 50%; background: rgba(255,255,255,.25); border: 3px solid rgba(255,255,255,.5); display: none; }
+#joystick-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border-radius: 50%; background: rgba(255,255,255,.75); transform: translate(-50%, -50%); box-shadow: 0 3px 8px rgba(0,0,0,.2); }
+#btn-pull-touch { position: absolute; right: 26px; bottom: 46px; width: 108px; height: 108px; border-radius: 50%; border: 5px solid #fff; background: linear-gradient(180deg, #ff922b, #e8590c); color: #fff; font-size: 30px; font-weight: 900; pointer-events: auto; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,.3); }
+#btn-pull-touch:active { transform: scale(.93); }
+
+#loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #a5d8ff; color: #364fc7; font-size: 20px; font-weight: 700; z-index: 30; }
+
+@media (max-width: 600px) {
+  .card { padding: 20px; }
+  .card h1 { font-size: 26px; }
+  .rules p { font-size: 12.5px; }
+  #hud-time { font-size: 26px; }
+  .hud-row { font-size: 20px; }
+}

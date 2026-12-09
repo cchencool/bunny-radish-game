@@ -1,0 +1,178 @@
+import * as THREE from 'three';
+
+// 鼹鼠小偷：从地洞钻出 → 冲向最近成熟萝卜 → 偷走 → 打洞逃跑
+export function createMoleManager(scene) {
+  const burrows = [];
+  const moles = [];
+
+  // 地洞位置（田里随机几个）
+  const burrowSpots = [
+    [-11, -8], [11, -8], [-11, 8], [11, 8], [0, -9], [0, 9],
+  ];
+  const holeMat = new THREE.MeshBasicMaterial({ color: 0x2e1d10 });
+  for (const [x, z] of burrowSpots) {
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.45, 16), holeMat);
+    hole.rotation.x = -Math.PI / 2;
+    hole.position.set(x, 0.13, z);
+    scene.add(hole);
+    burrows.push({ x, z });
+  }
+
+  function buildMoleMesh() {
+    const g = new THREE.Group();
+    const brownMat = new THREE.MeshLambertMaterial({ color: 0x6b4a35 });
+    const bellyMat = new THREE.MeshLambertMaterial({ color: 0xc9a88a });
+    const pinkMat = new THREE.MeshLambertMaterial({ color: 0xffb3c1 });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), brownMat);
+    body.scale.set(1, 1.1, 1);
+    body.position.y = 0.42;
+    body.castShadow = true;
+    g.add(body);
+
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), bellyMat);
+    belly.scale.set(0.9, 1, 0.55);
+    belly.position.set(0, 0.38, 0.22);
+    g.add(belly);
+
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
+      eye.position.set(side * 0.14, 0.58, 0.36);
+      g.add(eye);
+    }
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), pinkMat);
+    nose.position.set(0, 0.46, 0.42);
+    g.add(nose);
+    // 大门牙
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.04), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    tooth.position.set(0, 0.36, 0.42);
+    g.add(tooth);
+    // 铲子前爪
+    for (const side of [-1, 1]) {
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), bellyMat);
+      paw.scale.set(1.3, 0.7, 1);
+      paw.position.set(side * 0.35, 0.3, 0.25);
+      g.add(paw);
+    }
+    return g;
+  }
+
+  let maxMoles = 2;
+  function setMax(n) { maxMoles = n; }
+
+  function spawnMole(radishes) {
+    if (moles.length >= maxMoles) return null;
+    // 选一个没有鼹鼠占用的地洞
+    const free = burrows.filter(b => !moles.some(m => m.burrow === b));
+    if (!free.length) return null;
+    const burrow = free[Math.floor(Math.random() * free.length)];
+
+    const mesh = buildMoleMesh();
+    mesh.position.set(burrow.x, -1.0, burrow.z); // 埋在地下
+    scene.add(mesh);
+
+    const mole = {
+      mesh,
+      burrow,
+      state: 'emerging', // emerging | hunting | stealing | fleeing | scared
+      t: 0,
+      target: null,
+      carry: null, // 偷到的萝卜 mesh
+      speed: 2.2 + Math.random() * 0.8,
+    };
+    moles.push(mole);
+    return mole;
+  }
+
+  // radishes: 场上萝卜数组（含 data）; 返回事件列表
+  function update(dt, t, radishes, onEvent) {
+    for (let i = moles.length - 1; i >= 0; i--) {
+      const m = moles[i];
+      m.t += dt;
+      const pos = m.mesh.position;
+
+      if (m.state === 'emerging') {
+        pos.y = Math.min(0, pos.y + dt * 1.6);
+        if (pos.y >= 0) { m.state = 'hunting'; m.t = 0; }
+      } else if (m.state === 'hunting') {
+        // 找最近的成熟萝卜
+        if (!m.target || m.target.data.state !== 'ripe') {
+          const ripe = radishes.filter(r => r.data.state === 'ripe');
+          m.target = ripe.length ? ripe.reduce((best, r) => {
+            const d = (r.data.x - pos.x) ** 2 + (r.data.z - pos.z) ** 2;
+            const bd = (best.data.x - pos.x) ** 2 + (best.data.z - pos.z) ** 2;
+            return d < bd ? r : best;
+          }) : null;
+        }
+        if (!m.target) {
+          // 没萝卜可偷，等一会再找
+          if (m.t > 3) { m.state = 'fleeing'; m.t = 0; }
+        } else {
+          const dx = m.target.data.x - pos.x, dz = m.target.data.z - pos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.6) {
+            m.state = 'stealing'; m.t = 0;
+            m.target.data.state = 'stolen';
+            m.carry = m.target.data;
+          } else {
+            pos.x += (dx / dist) * m.speed * dt;
+            pos.z += (dz / dist) * m.speed * dt;
+            m.mesh.rotation.y = Math.atan2(dx, dz);
+            // 走路颠簸
+            pos.y = Math.abs(Math.sin(m.t * 10)) * 0.12;
+          }
+        }
+      } else if (m.state === 'stealing') {
+        // 原地拔 0.8 秒
+        if (m.t > 0.8) {
+          m.state = 'fleeing'; m.t = 0;
+          onEvent('stolen', m.carry, m);
+        }
+      } else if (m.state === 'fleeing') {
+        const dx = m.burrow.x - pos.x, dz = m.burrow.z - pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.3) {
+          // 打洞逃跑
+          pos.y -= dt * 2.2;
+          if (m.carry && m.carry.state === 'stolen') m.carry.state = 'stolen-gone';
+          if (pos.y < -1.2) {
+            scene.remove(m.mesh);
+            moles.splice(i, 1);
+            continue;
+          }
+        } else {
+          pos.x += (dx / dist) * m.speed * 1.6 * dt;
+          pos.z += (dz / dist) * m.speed * 1.6 * dt;
+          pos.y = Math.abs(Math.sin(m.t * 12)) * 0.15;
+          m.mesh.rotation.y = Math.atan2(dx, dz);
+        }
+      } else if (m.state === 'scared') {
+        // 被吓到：原地转圈然后逃跑
+        m.mesh.rotation.y += dt * 14;
+        pos.y = Math.abs(Math.sin(m.t * 16)) * 0.3;
+        if (m.t > 0.7) {
+          m.state = 'fleeing'; m.t = 0;
+          if (m.carry) {
+            // 丢下萝卜（恢复生长）
+            onEvent('dropped', m.carry, m);
+            m.carry = null;
+          }
+        }
+      }
+    }
+  }
+
+  function scareMole(mole) {
+    if (mole.state === 'scared' || mole.state === 'fleeing') return false;
+    mole.state = 'scared';
+    mole.t = 0;
+    return true;
+  }
+
+  function clear() {
+    for (const m of moles) scene.remove(m.mesh);
+    moles.length = 0;
+  }
+
+  return { update, spawnMole, scareMole, clear, setMax, moles };
+}
