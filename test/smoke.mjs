@@ -263,7 +263,7 @@ try {
     const p = G.bunny.group.position;
     G.corkDebug.spawn(p.x + 0.3, p.z + 0.3);
   });
-  await sleep(250);
+  await sleep(600); // swiftshader 慢渲染下等几帧，避免偶发失败
   const cs = await page.evaluate(() => window.__GAME__.corkDebug.state());
   if (!cs.carried) throw new Error('塞子捡拾失败');
   console.log('   ✓ 捡到塞子，HUD 徽章点亮');
