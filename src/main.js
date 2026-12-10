@@ -38,6 +38,8 @@ let shakeTime = 0, shakeDur = 0.001, shakeAmp = 0;
 let fovT = 0;
 let bunnySpin = 0;
 let dustTimer = 0;
+let stylePreviewT = 0; // 菜单里换形象时相机推近预览
+let stylePreviewTO = 0;
 function shake(amp, dur) { shakeAmp = amp; shakeDur = dur; shakeTime = dur; }
 
 // ================= 塞子（堵鼹鼠洞） =================
@@ -701,6 +703,10 @@ document.querySelectorAll('.style-btn').forEach(btn => {
     localStorage.setItem('bunnyRadishStyle', bunnyStyle);
     bunny.setStyle(bunnyStyle);
     refreshStyleUI();
+    stylePreviewT = 2.2; // 推近看清新形象
+    document.body.classList.add('style-preview'); // 卡片左移让出画面
+    clearTimeout(stylePreviewTO);
+    stylePreviewTO = setTimeout(() => document.body.classList.remove('style-preview'), 2300);
     audio.ensure();
     audio.tick();
   });
@@ -957,12 +963,22 @@ function animate() {
   // --- 相机 ---
   const bp = bunny.group.position;
   if (GAME.state === 'menu') {
-    // 菜单：缓慢环绕
-    const a = elapsed * 0.15;
-    camTarget.set(Math.sin(a) * 16, 9, Math.cos(a) * 16);
-    camera.position.lerp(camTarget, 0.03);
-    camLook.lerp(new THREE.Vector3(0, 1, 0), 0.05);
-    camera.lookAt(camLook);
+    if (stylePreviewT > 0) {
+      // 换形象预览：相机推近兔子，2 秒后回到环绕
+      stylePreviewT -= dt;
+      camTarget.set(bp.x + 2.4, 1.9, bp.z + 3.2);
+      camera.position.lerp(camTarget, 0.08);
+      // lookAt 往相机左侧偏，把兔子推到画面右侧（卡片左移让出的空档）
+      camLook.lerp(new THREE.Vector3(bp.x - 1.44, 1.15, bp.z + 1.08), 0.1);
+      camera.lookAt(camLook);
+    } else {
+      // 菜单：缓慢环绕
+      const a = elapsed * 0.15;
+      camTarget.set(Math.sin(a) * 16, 9, Math.cos(a) * 16);
+      camera.position.lerp(camTarget, 0.03);
+      camLook.lerp(new THREE.Vector3(0, 1, 0), 0.05);
+      camera.lookAt(camLook);
+    }
   } else if (window.__FREEZE_CAM__) {
     // 测试/截图模式：相机由外部控制
   } else {
@@ -1003,6 +1019,7 @@ animate();
 window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
   setBunnyStyle: k => { if (BUNNY_STYLES[k]) { bunnyStyle = k; bunny.setStyle(k); refreshStyleUI(); } },
+  getBunnyStyle: () => bunnyStyle,
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
   corkDebug: {
     spawn: (x, z) => spawnCorkGround(x, z),
