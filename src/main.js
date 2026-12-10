@@ -24,7 +24,7 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 
 const world = buildWorld(scene);
 let bunnyStyle = localStorage.getItem('bunnyRadishStyle');
-if (!BUNNY_STYLES[bunnyStyle]) bunnyStyle = 'classic';
+if (!BUNNY_STYLES[bunnyStyle]) bunnyStyle = 'ribbon'; // 默认 V4 蝴蝶结版
 const bunny = createBunny(bunnyStyle);
 bunny.group.position.set(0, 0, 7);
 scene.add(bunny.group);

@@ -124,23 +124,43 @@ export function createBunny(initStyle) {
     addOutline(tail, 0.015);
     rig.add(tail);
 
-    // 手脚
-    const feet = [];
+    // 四肢：真兔子结构——长后腿+长脚掌、长手臂+爪子（拔萝卜时前伸揪住）
+    const legs = [];
+    const arms = [];
     for (const side of [-1, 1]) {
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.3, 0.5, -0.05);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 4, 10), whiteMat);
+      thigh.position.set(0, -0.18, 0);
+      thigh.castShadow = true;
+      addOutline(thigh, 0.015);
+      leg.add(thigh);
       const foot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), whiteMat);
-      foot.scale.set(0.8, 0.55, 1.3);
-      foot.position.set(side * 0.26, 0.12, 0.12);
+      foot.scale.set(0.72, 0.5, 1.7); // 长脚掌
+      foot.position.set(0, -0.38, 0.16);
       foot.castShadow = true;
       addOutline(foot, 0.012);
-      rig.add(foot);
-      feet.push(foot);
-    }
-    const hands = [];
-    for (const side of [-1, 1]) {
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), whiteMat);
-      hand.position.set(side * 0.38, 0.62, 0.42);
-      rig.add(hand);
-      hands.push(hand);
+      leg.add(foot);
+      rig.add(leg);
+      legs.push(leg);
+
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.42, 0.78, 0.18);
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.26, 4, 10), whiteMat);
+      limb.position.set(0, -0.15, 0.1);
+      limb.rotation.x = 0.5;
+      limb.castShadow = true;
+      addOutline(limb, 0.012);
+      arm.add(limb);
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), whiteMat);
+      paw.scale.set(1, 0.9, 1.15);
+      paw.position.set(0, -0.3, 0.26);
+      paw.castShadow = true;
+      addOutline(paw, 0.012);
+      arm.add(paw);
+      arm.rotation.x = 0.15;
+      rig.add(arm);
+      arms.push(arm);
     }
 
     // ---- 服装配件 ----
@@ -196,7 +216,7 @@ export function createBunny(initStyle) {
       rig.add(tailEnd);
     }
 
-    return { st, bs, rig, body, headGroup, ears, eyes, feet, hands, tail };
+    return { st, bs, rig, body, headGroup, ears, eyes, legs, arms, tail };
   }
 
   function setStyle(key) {
@@ -208,7 +228,7 @@ export function createBunny(initStyle) {
 
   // dt: 帧时间; moving: 是否移动; speed01: 0..1
   function animate(dt, moving, speed01) {
-    const { bs, body, feet, hands, tail, ears, eyes } = P;
+    const { bs, body, legs, arms, tail, ears, eyes } = P;
     if (moving) {
       state.hopPhase += dt * (8 + speed01 * 6);
     } else {
@@ -227,10 +247,10 @@ export function createBunny(initStyle) {
     const eyeScale = state.blinkT > 0 ? 0.12 : 1;
     for (const eye of eyes) eye.scale.y += (eyeScale - eye.scale.y) * Math.min(1, dt * 30);
 
-    for (let i = 0; i < feet.length; i++) {
+    // 后腿蹬踏：整条腿绕髋摆动
+    for (let i = 0; i < legs.length; i++) {
       const ph = state.hopPhase + i * Math.PI;
-      feet[i].position.z = 0.12 + (moving ? Math.sin(ph) * 0.16 : 0);
-      feet[i].position.y = 0.12 + (moving ? Math.max(0, Math.sin(ph + 0.6)) * 0.1 : 0);
+      legs[i].rotation.x = (moving ? Math.sin(ph) * 0.3 : 0) - state.pullLean * 0.15;
     }
     tail.position.y = 0.55 + Math.sin(state.hopPhase * 1.7) * 0.05;
     tail.rotation.x = Math.sin(state.hopPhase * 1.7) * 0.25;
@@ -254,9 +274,11 @@ export function createBunny(initStyle) {
       group.position.z += (Math.random() - 0.5) * 0.02;
     }
 
-    const handLift = state.pullLean * 0.5;
-    hands[0].position.y = 0.62 * bs + handLift;
-    hands[1].position.y = 0.62 * bs + handLift;
+    // 手臂：移动时前后摆，拔萝卜时前伸揪住
+    const armSwing = moving ? Math.sin(state.hopPhase) * 0.18 : 0;
+    const grab = state.pullLean * 1.15;
+    arms[0].rotation.x = 0.15 + armSwing - grab;
+    arms[1].rotation.x = 0.15 - armSwing - grab;
 
     if (state.stunned > 0) {
       state.stunned -= dt;
