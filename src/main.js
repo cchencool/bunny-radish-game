@@ -41,7 +41,7 @@ function shake(amp, dur) { shakeAmp = amp; shakeDur = dur; shakeTime = dur; }
 // ================= 塞子（堵鼹鼠洞） =================
 // 捡拾塞子 → 靠近未塞的洞自动塞住；被塞的洞不出鼹鼠。
 // 不变量：至少保留 2 个未塞的洞，否则鼹鼠把任意一个塞子推出来丢走。
-const cork = { carried: false, ground: null, spawnT: 6, flying: [] };
+const cork = { carried: false, ground: null, spawnT: 3, flying: [] };
 const plugMeshes = moles.burrows.map(() => null);
 
 function buildCorkMesh() {
@@ -136,8 +136,9 @@ function updateCork(dt, t) {
 
   if (!cork.carried) {
     cork.spawnT -= dt;
+    // 塞子刷新更勤，保证随时有得捡
     if (cork.spawnT <= 0) {
-      cork.spawnT = 14 + Math.random() * 8;
+      cork.spawnT = 8 + Math.random() * 6;
       spawnCorkGround(-11 + Math.random() * 22, -8 + Math.random() * 16);
     }
     return;
@@ -156,7 +157,7 @@ function resetCork() {
   if (cork.ground) { scene.remove(cork.ground.mesh); cork.ground = null; }
   for (const f of cork.flying) scene.remove(f.mesh);
   cork.flying.length = 0;
-  cork.spawnT = 6;
+  cork.spawnT = 3;
   for (let i = 0; i < plugMeshes.length; i++) {
     if (plugMeshes[i]) { scene.remove(plugMeshes[i]); plugMeshes[i] = null; }
     moles.setPlugged(i, false);
@@ -369,6 +370,12 @@ function succeedPull() {
   if (GAME.combo >= 2) {
     spawnFloater(new THREE.Vector3(rad.data.x, 2.3, rad.data.z), `连击 x${GAME.combo}!`, 'big');
   }
+  // 拔萝卜回时间：手速越快续航越久，游戏可以持续进行
+  const timeBonus = rad.data.type.time || 0;
+  if (timeBonus > 0) {
+    GAME.timeLeft += timeBonus;
+    spawnFloater(new THREE.Vector3(rad.data.x, 3.0, rad.data.z), `⏰ +${timeBonus}s`, 'time');
+  }
   // juice：泥土爆发 + 星星 + hit-stop + FOV punch + 高连击旋转跳
   fx.emit('dirt', new THREE.Vector3(rad.data.x, 0.5, rad.data.z), 10, { speed: 2.4, up: 3.0, size: 0.3 });
   fx.emit('star', new THREE.Vector3(rad.data.x, 1.5, rad.data.z), 6, { speed: 1.6, up: 2.0, size: 0.3, gravity: 3, life: 0.7 });
@@ -500,8 +507,9 @@ function handlePickup(kind, p) {
     dom.buffName.textContent = '双倍得分';
     spawnFloater(new THREE.Vector3(p.x, 1.8, p.z), '⭐ 化肥! 8秒双倍得分', 'big');
   } else if (kind === 'clock') {
-    GAME.timeLeft = Math.min(GAME.timeLeft + 5, DIFF.time);
-    spawnFloater(new THREE.Vector3(p.x, 1.8, p.z), '⏰ +5秒!', 'big');
+    // 不设上限：时间可以攒，高手能把游戏一直续下去
+    GAME.timeLeft += 8;
+    spawnFloater(new THREE.Vector3(p.x, 1.8, p.z), '⏰ +8秒!', 'big');
   }
   updateHud();
 }

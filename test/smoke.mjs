@@ -286,6 +286,18 @@ try {
   if (!cs2.ground && !cs2.flying) throw new Error('被推走的塞子未回到场地');
   console.log(`   ✓ 堵洞与推出不变量正常（open=${cs2.open}, plugged=${cs2.plugged}）`);
 
+  console.log('9.8) 时钟 +8s 续航…');
+  await page.evaluate(() => window.__GAME__.pickups.clear());
+  const t0 = await page.evaluate(() => window.__GAME__.GAME.timeLeft);
+  await page.evaluate(() => {
+    const p = window.__GAME__.bunny.group.position;
+    window.__GAME__.spawnPickup('clock', p.x, p.z);
+  });
+  await sleep(300);
+  const t1 = await page.evaluate(() => window.__GAME__.GAME.timeLeft);
+  if (t1 < t0 + 7) throw new Error(`时钟未加时间: ${t0} -> ${t1}`);
+  console.log('   ✓ 时钟 +8s 生效');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

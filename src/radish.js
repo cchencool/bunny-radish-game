@@ -3,12 +3,13 @@ import { toonMat, addOutline, THEME } from './theme.js';
 
 // 作物品种表（萝卜家族 + 其他蔬菜）
 export const RADISH_TYPES = {
-  red:     { name: '红萝卜', crop: 'radish',  body: 0xe8443b, score: 10,  presses: 8,  growTime: 6,  scale: 1.0,  weight: 45 },
-  purple:  { name: '紫萝卜', crop: 'radish',  body: 0x9c5fc4, score: 20,  presses: 12, growTime: 9,  scale: 1.05, weight: 20 },
-  gold:    { name: '金萝卜', crop: 'radish',  body: 0xffc53b, score: 50,  presses: 16, growTime: 12, scale: 1.1,  weight: 10 },
-  king:    { name: '萝卜王', crop: 'radish',  body: 0xff8fab, score: 100, presses: 24, growTime: 15, scale: 1.5,  weight: 6 },
-  carrot:  { name: '胡萝卜', crop: 'carrot',  body: 0xff7a1a, score: 30,  presses: 14, growTime: 10, scale: 1.0,  weight: 12 },
-  cabbage: { name: '卷心菜', crop: 'cabbage', body: 0x7ec850, score: 25,  presses: 10, growTime: 8,  scale: 1.1,  weight: 12 },
+  // time: 拔起后返还的秒数（续航机制）
+  red:     { name: '红萝卜', crop: 'radish',  body: 0xe8443b, score: 10,  presses: 8,  growTime: 6,  scale: 1.0,  weight: 45, time: 1 },
+  purple:  { name: '紫萝卜', crop: 'radish',  body: 0x9c5fc4, score: 20,  presses: 12, growTime: 9,  scale: 1.05, weight: 20, time: 1 },
+  gold:    { name: '金萝卜', crop: 'radish',  body: 0xffc53b, score: 50,  presses: 16, growTime: 12, scale: 1.1,  weight: 10, time: 3 },
+  king:    { name: '萝卜王', crop: 'radish',  body: 0xff8fab, score: 100, presses: 24, growTime: 15, scale: 1.5,  weight: 6,  time: 5 },
+  carrot:  { name: '胡萝卜', crop: 'carrot',  body: 0xff7a1a, score: 30,  presses: 14, growTime: 10, scale: 1.0,  weight: 12, time: 2 },
+  cabbage: { name: '卷心菜', crop: 'cabbage', body: 0x7ec850, score: 25,  presses: 10, growTime: 8,  scale: 1.1,  weight: 12, time: 2 },
 };
 
 function pickType() {

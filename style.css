@@ -107,6 +107,10 @@ body {
   font-size: 30px; color: #ffe066;
   text-shadow: 2px 2px 0 #b07300, -2px 2px 0 #b07300, 2px -2px 0 #b07300, -2px -2px 0 #b07300, 0 6px 16px rgba(0,0,0,.35);
 }
+.floater.time {
+  color: #a5d8ff;
+  text-shadow: 2px 2px 0 #1c5ed8, -2px 2px 0 #1c5ed8, 2px -2px 0 #1c5ed8, -2px -2px 0 #1c5ed8, 0 6px 14px rgba(0,0,0,.3);
+}
 .floater.bad {
   color: #ffc9c9;
   text-shadow: 2px 2px 0 #a61e1e, -2px 2px 0 #a61e1e, 2px -2px 0 #a61e1e, -2px -2px 0 #a61e1e, 0 6px 14px rgba(0,0,0,.3);

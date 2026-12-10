@@ -165,7 +165,7 @@ export function createPickupManager(scene) {
   let spawnTimer = 4;
 
   function spawn(forceKind, px, pz) {
-    const pool = ['water', 'water', 'fert', 'fert', 'clock'];
+    const pool = ['water', 'water', 'fert', 'fert', 'clock', 'clock'];
     const kind = forceKind || pool[Math.floor(Math.random() * pool.length)];
     const mesh = buildMesh(kind);
     const x = px !== undefined ? px : -12 + Math.random() * 24;
@@ -177,9 +177,10 @@ export function createPickupManager(scene) {
 
   function update(dt, t, onCollect) {
     spawnTimer -= dt;
-    if (spawnTimer <= 0 && pickups.length < 3) {
+    // 道具更密集：同屏最多 4 个，5~10 秒刷一个
+    if (spawnTimer <= 0 && pickups.length < 4) {
       spawn();
-      spawnTimer = 6 + Math.random() * 6;
+      spawnTimer = 5 + Math.random() * 5;
     }
     for (let i = pickups.length - 1; i >= 0; i--) {
       const p = pickups[i];
