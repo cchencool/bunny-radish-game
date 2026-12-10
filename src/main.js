@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildWorld, FIELD, BASKET_POS } from './world.js';
-import { createBunny } from './bunny.js';
+import { createBunny, BUNNY_STYLES } from './bunny.js';
 import { createRadish, TUNING } from './radish.js';
 import { createMoleManager } from './mole.js';
 import { createPickupManager } from './pickups.js';
@@ -23,7 +23,9 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
 
 const world = buildWorld(scene);
-const bunny = createBunny();
+let bunnyStyle = localStorage.getItem('bunnyRadishStyle');
+if (!BUNNY_STYLES[bunnyStyle]) bunnyStyle = 'classic';
+const bunny = createBunny(bunnyStyle);
 bunny.group.position.set(0, 0, 7);
 scene.add(bunny.group);
 const moles = createMoleManager(scene);
@@ -681,6 +683,30 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
 });
 refreshModeUI();
 
+// 小兔形象选择
+const STYLE_DESCS = {
+  classic: '最初的小白兔，圆润朴素',
+  chibi: '大头大眼小身子，软萌担当',
+  overall: '蓝色背带裤+小黄扣，下地干活版',
+  ribbon: '耳朵上别只红蝴蝶结，乖',
+  scarf: '红围巾小冒险家，风雪无阻',
+};
+function refreshStyleUI() {
+  document.querySelectorAll('.style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle));
+  $('style-desc').textContent = STYLE_DESCS[bunnyStyle] || '';
+}
+document.querySelectorAll('.style-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    bunnyStyle = btn.dataset.style;
+    localStorage.setItem('bunnyRadishStyle', bunnyStyle);
+    bunny.setStyle(bunnyStyle);
+    refreshStyleUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+refreshStyleUI();
+
 // 按钮
 $('btn-start').addEventListener('click', startGame);
 $('btn-retry').addEventListener('click', startGame);
@@ -976,6 +1002,7 @@ animate();
 // 调试钩子（自动化测试用）
 window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
+  setBunnyStyle: k => { if (BUNNY_STYLES[k]) { bunnyStyle = k; bunny.setStyle(k); refreshStyleUI(); } },
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
   corkDebug: {
     spawn: (x, z) => spawnCorkGround(x, z),

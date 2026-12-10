@@ -40,6 +40,11 @@
 - **esbuild** 打包为单文件 ESM bundle
 - 移动端适配：虚拟摇杆 + 大按钮
 
+### 小兔形象
+
+主菜单可切换 5 版造型（localStorage 记忆）：🐰 经典 / 🍡 Q版（大头大眼）/ 🩳 背带裤 / 🎀 蝴蝶结 / 🧣 围巾。
+实现在 `src/bunny.js` 的 `BUNNY_STYLES` 风格表（头身比例 + 五官系数 + 服装配件），`setStyle()` 热切换。
+
 ### 性能开关
 
 低端设备可在 `src/theme.js` 设 `ENABLE_OUTLINES = false` 关闭描边（约省一半角色 draw call）。
