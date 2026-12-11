@@ -144,20 +144,14 @@ export function createBunny(initStyle) {
       rig.add(leg);
       legs.push(leg);
 
-      // 直臂：胶囊沿局部 -Y 一根到底，爪掌接在末端；姿态交给肩组旋转，无折角
+      // 直臂：一根胶囊到底，圆头末端自然就是前爪，不再另接球（球爪接缝显假）
       const arm = new THREE.Group();
       arm.position.set(side * 0.45, 0.8, 0.16);
-      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.26, 4, 10), whiteMat);
-      limb.position.set(0, -0.21, 0);
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.38, 4, 10), whiteMat);
+      limb.position.set(0, -0.27, 0);
       limb.castShadow = true;
       addOutline(limb, 0.012);
       arm.add(limb);
-      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), whiteMat);
-      paw.scale.set(1, 0.9, 1.15);
-      paw.position.set(0, -0.44, 0.02);
-      paw.castShadow = true;
-      addOutline(paw, 0.012);
-      arm.add(paw);
       arm.rotation.x = -0.55;        // 自然站姿：向前下方垂放（真兔站姿同款）
       arm.rotation.z = side * 0.22;  // 微外撇，爪掌落在胸前一侧不埋进肚子
       rig.add(arm);
