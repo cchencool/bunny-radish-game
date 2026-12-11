@@ -153,7 +153,7 @@ export function createBunny(initStyle) {
       addOutline(limb, 0.012);
       arm.add(limb);
       arm.rotation.x = -0.55;        // 自然站姿：向前下方垂放（真兔站姿同款）
-      arm.rotation.z = side * 0.22;  // 微外撇，爪掌落在胸前一侧不埋进肚子
+      arm.rotation.z = -side * 0.14; // 微微向内收，双爪朝胸口聚拢不敞开
       rig.add(arm);
       arms.push(arm);
     }

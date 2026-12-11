@@ -46,5 +46,14 @@ await page.evaluate(() => {
 await sleep(350);
 await page.screenshot({ path: 'test/limbs-front.png' });
 
+// 高机位俯视：验证手臂向内收（对应游戏内俯视视角）
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  G.camera.position.set(0, 4.6, 6.6);
+  G.camera.lookAt(0, 0.5, 4.3);
+});
+await sleep(350);
+await page.screenshot({ path: 'test/limbs-top.png' });
+
 console.log('limbs captured');
 await browser.close();
