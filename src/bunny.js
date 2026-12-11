@@ -144,9 +144,9 @@ export function createBunny(initStyle) {
       rig.add(leg);
       legs.push(leg);
 
-      // 直臂：胶囊沿局部 -Y 一根到底，爪掌接在末端；前倾/外撇交给肩组旋转，无折角
+      // 直臂：胶囊沿局部 -Y 一根到底，爪掌接在末端；姿态交给肩组旋转，无折角
       const arm = new THREE.Group();
-      arm.position.set(side * 0.45, 0.82, 0.15);
+      arm.position.set(side * 0.45, 0.8, 0.16);
       const limb = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.26, 4, 10), whiteMat);
       limb.position.set(0, -0.21, 0);
       limb.castShadow = true;
@@ -158,8 +158,8 @@ export function createBunny(initStyle) {
       paw.castShadow = true;
       addOutline(paw, 0.012);
       arm.add(paw);
-      arm.rotation.x = 0.25;         // 自然下垂微前倾
-      arm.rotation.z = side * 0.12;  // 微外撇，避免被肚子吞掉
+      arm.rotation.x = -0.55;        // 自然站姿：向前下方垂放（真兔站姿同款）
+      arm.rotation.z = side * 0.22;  // 微外撇，爪掌落在胸前一侧不埋进肚子
       rig.add(arm);
       arms.push(arm);
     }
@@ -275,11 +275,11 @@ export function createBunny(initStyle) {
       group.position.z += (Math.random() - 0.5) * 0.02;
     }
 
-    // 手臂：移动时前后摆，拔萝卜时前伸揪住
-    const armSwing = moving ? Math.sin(state.hopPhase) * 0.18 : 0;
-    const grab = state.pullLean * 1.3;
-    arms[0].rotation.x = 0.25 + armSwing - grab;
-    arms[1].rotation.x = 0.25 - armSwing - grab;
+    // 手臂：待机向前下方垂放（微呼吸摆动），移动时前后摆，拔萝卜时前伸揪住
+    const armSwing = Math.sin(state.hopPhase) * (moving ? 0.16 : 0.03);
+    const grab = state.pullLean * 1.2;
+    arms[0].rotation.x = -0.55 + armSwing - grab;
+    arms[1].rotation.x = -0.55 - armSwing - grab;
 
     if (state.stunned > 0) {
       state.stunned -= dt;

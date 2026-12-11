@@ -36,5 +36,15 @@ await sleep(900);
 await page.screenshot({ path: 'test/limbs-pull.png' });
 await page.keyboard.up('Space');
 
+// 正面机位（参考照片视角）：验证待机时手臂前下方垂放
+await sleep(500); // 等前伸回落
+await page.evaluate(() => {
+  const G = window.__GAME__;
+  G.camera.position.set(1.6, 1.5, 7.5);
+  G.camera.lookAt(0, 1.0, 4.3);
+});
+await sleep(350);
+await page.screenshot({ path: 'test/limbs-front.png' });
+
 console.log('limbs captured');
 await browser.close();
