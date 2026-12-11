@@ -1022,7 +1022,11 @@ window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, game
   getBunnyStyle: () => bunnyStyle,
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
   corkDebug: {
-    spawn: (x, z) => spawnCorkGround(x, z),
+    spawn: (x, z) => {
+      // 调试用强制刷新：场上已有塞子（自然刷新的）先清掉，保证新塞子真的落在脚边
+      if (cork.ground) { scene.remove(cork.ground.mesh); cork.ground = null; }
+      spawnCorkGround(x, z);
+    },
     give: () => { cork.carried = true; dom.cork.classList.remove('hidden'); },
     state: () => ({ carried: cork.carried, ground: !!cork.ground, flying: cork.flying.length,
       open: moles.openBurrowCount(), plugged: moles.pluggedCount() }),
