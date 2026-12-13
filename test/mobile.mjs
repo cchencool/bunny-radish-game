@@ -28,6 +28,19 @@ const vis = await page.evaluate(() => {
 console.log('joystick vis:', JSON.stringify(vis));
 if (vis.display !== 'block' || !vis.idle || !vis.touchShown) throw new Error('摇杆待机不可见');
 
+// 1.5) 小地图移动端可见且在视口内
+const mm = await page.evaluate(() => {
+  const c = document.getElementById('minimap');
+  const r = c.getBoundingClientRect();
+  const cs = getComputedStyle(c);
+  return {
+    display: cs.display, w: Math.round(r.width),
+    inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+  };
+});
+if (mm.display !== 'block' || !mm.inView) throw new Error('小地图移动端不可见: ' + JSON.stringify(mm));
+console.log('minimap vis:', JSON.stringify(mm));
+
 // 2) 拖拽摇杆：兔子应移动，且页面不滚动
 const p0 = await page.evaluate(() => {
   const p = window.__GAME__.bunny.group.position; return { x: p.x, z: p.z };
