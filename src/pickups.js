@@ -220,5 +220,5 @@ export function createPickupManager(scene) {
     spawnTimer = 4;
   }
 
-  return { update, checkCollision, collect, clear, spawn };
+  return { update, checkCollision, collect, clear, spawn, list: pickups };
 }

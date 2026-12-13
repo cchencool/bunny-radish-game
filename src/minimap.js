@@ -1,0 +1,63 @@
+import { FIELD } from './world.js';
+
+// 小雷达：把整个 FIELD 映射到角落小 canvas，解决"鼹鼠离屏看不见"的感知问题
+export function createMinimap(canvas) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const PAD = 7;
+  const sx = (W - PAD * 2) / (FIELD.maxX - FIELD.minX);
+  const sz = (H - PAD * 2) / (FIELD.maxZ - FIELD.minZ);
+  const px = x => PAD + (x - FIELD.minX) * sx;
+  const pz = z => PAD + (z - FIELD.minZ) * sz;
+
+  function update({ radishes, moles, burrows, plugged, player, t }) {
+    ctx.clearRect(0, 0, W, H);
+    // 土地底（不透明，保证可读性）
+    ctx.fillStyle = '#4a2e16';
+    ctx.fillRect(2, 2, W - 4, H - 4);
+
+    // 地洞：open 深棕 / plug 灰
+    for (const b of burrows) {
+      ctx.fillStyle = plugged(b.i) ? '#9a9a9a' : '#241608';
+      ctx.fillRect(px(b.x) - 2, pz(b.z) - 2, 4, 4);
+    }
+
+    // 萝卜彩点（按作物体色）
+    for (const r of radishes) {
+      const s = r.data.state;
+      if (s === 'pulled' || s === 'stolen' || s === 'stolen-gone') continue;
+      ctx.fillStyle = '#' + r.data.type.body.toString(16).padStart(6, '0');
+      ctx.beginPath();
+      ctx.arc(px(r.data.x), pz(r.data.z), s === 'ripe' ? 3 : 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 鼹鼠红点：stealing 加脉冲圈
+    for (const m of moles) {
+      const x = px(m.mesh.position.x), y = pz(m.mesh.position.z);
+      ctx.fillStyle = '#e03131';
+      ctx.beginPath();
+      ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      if (m.state === 'stealing') {
+        const rr = 5 + Math.sin(t * 10) * 2;
+        ctx.strokeStyle = 'rgba(224, 49, 49, .9)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(x, y, rr, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 玩家白点
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#2b2320';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(px(player.x), pz(player.z), 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  return { update };
+}

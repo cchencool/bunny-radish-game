@@ -3,6 +3,7 @@ import { buildWorld, FIELD, BASKET_POS } from './world.js';
 import { createBunny, BUNNY_STYLES } from './bunny.js';
 import { createRadish, TUNING } from './radish.js';
 import { createMoleManager } from './mole.js';
+import { createMinimap } from './minimap.js';
 import { createPickupManager } from './pickups.js';
 import { createFx } from './fx.js';
 import { toonMat, addOutline } from './theme.js';
@@ -30,6 +31,7 @@ bunny.group.position.set(0, 0, 7);
 scene.add(bunny.group);
 const moles = createMoleManager(scene);
 const pickups = createPickupManager(scene);
+const minimap = createMinimap(document.getElementById('minimap'));
 const fx = createFx(scene);
 
 // juice 状态
@@ -197,9 +199,9 @@ const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0
 // ================= 游戏状态 =================
 // 难度配置
 const DIFFICULTIES = {
-  easy:   { name: '简单', time: 120, growMult: 0.7,  maxMoles: 1, moleGap: [8, 12],  pressMult: 0.7,  pullTimeMult: 1.25, stealPenalty: 10, ranks: [300, 190, 110, 60] },
-  normal: { name: '普通', time: 90,  growMult: 1.0,  maxMoles: 2, moleGap: [5, 10],  pressMult: 1.0,  pullTimeMult: 1.0,  stealPenalty: 15, ranks: [400, 250, 150, 80] },
-  hard:   { name: '困难', time: 60,  growMult: 1.35, maxMoles: 3, moleGap: [3.5, 7], pressMult: 1.35, pullTimeMult: 0.85, stealPenalty: 20, ranks: [450, 300, 190, 100] },
+  easy:   { name: '简单', time: 120, growMult: 0.7,  maxMoles: 1, moleGap: [8, 12],  pressMult: 0.7,  pullTimeMult: 1.25, stealPenalty: 20, ranks: [240, 150, 90, 50] },
+  normal: { name: '普通', time: 90,  growMult: 1.0,  maxMoles: 2, moleGap: [5, 10],  pressMult: 1.0,  pullTimeMult: 1.0,  stealPenalty: 30, ranks: [320, 200, 120, 65] },
+  hard:   { name: '困难', time: 60,  growMult: 1.35, maxMoles: 3, moleGap: [3.5, 7], pressMult: 1.35, pullTimeMult: 0.85, stealPenalty: 40, ranks: [360, 240, 150, 80] },
 };
 let diffKey = localStorage.getItem('bunnyRadishDiff');
 if (!DIFFICULTIES[diffKey]) diffKey = 'normal';
@@ -225,12 +227,12 @@ const GAME = {
   lastTickSec: -1,
 };
 
-// 萝卜田：6 列 x 4 行
+// 萝卜田：6 列 x 3 行（18 根，单根更值钱，鼹鼠威胁更有分量）
 const radishes = [];
 for (let c = 0; c < 6; c++) {
-  for (let r = 0; r < 4; r++) {
+  for (let r = 0; r < 3; r++) {
     const x = -10 + c * 4 + (Math.random() - 0.5) * 1.2;
-    const z = -6 + r * 4 + (Math.random() - 0.5) * 1.2;
+    const z = -4 + r * 4 + (Math.random() - 0.5) * 1.2;
     const rad = createRadish(x, z);
     scene.add(rad.mesh);
     radishes.push(rad);
@@ -253,6 +255,8 @@ const flyAnimations = [];
 const regrowQueue = [];
 
 let moleTimer = 5;
+let rescue15 = false, rescue8 = false; // 残局保底时钟阈值旗标
+let raidTimer = 20; // 突袭事件计时
 
 // ================= 输入 =================
 const keys = {};
@@ -374,11 +378,11 @@ function succeedPull() {
   if (GAME.combo >= 2) {
     spawnFloater(new THREE.Vector3(rad.data.x, 2.3, rad.data.z), `连击 x${GAME.combo}!`, 'big');
   }
-  // 拔萝卜回时间：手速越快续航越久，游戏可以持续进行
-  const timeBonus = rad.data.type.time || 0;
+  // 拔萝卜回时间（橡皮筋）：越残越容易续，残局最高 ×2.5
+  const timeBonus = pullTimeBonus(rad.data.type);
   if (timeBonus > 0) {
     GAME.timeLeft += timeBonus;
-    spawnFloater(new THREE.Vector3(rad.data.x, 3.0, rad.data.z), `⏰ +${timeBonus}s`, 'time');
+    spawnFloater(new THREE.Vector3(rad.data.x, 3.0, rad.data.z), `⏰ +${Math.round(timeBonus)}s`, 'time');
   }
   // juice：泥土爆发 + 星星 + hit-stop + FOV punch + 高连击旋转跳
   fx.emit('dirt', new THREE.Vector3(rad.data.x, 0.5, rad.data.z), 10, { speed: 2.4, up: 3.0, size: 0.3 });
@@ -387,6 +391,20 @@ function succeedPull() {
   fovT = 0.18;
   if (GAME.combo >= 3) bunnySpin = 0.55;
   updateHud();
+}
+
+// 时间橡皮筋：剩余越少，回时越容易触发（残局 ×2.5）
+const urgency = () => THREE.MathUtils.clamp((25 - GAME.timeLeft) / 25, 0, 1);
+function pullTimeBonus(type) { return (type.time || 0) * (1 + urgency() * 1.5); }
+
+// 残局保底时钟：跨过 15s/8s 阈值在玩家附近强制刷一个钟
+function rescueClock() {
+  const p = bunny.group.position;
+  const x = THREE.MathUtils.clamp(p.x + 1.5, FIELD.minX + 1, FIELD.maxX - 1);
+  const z = THREE.MathUtils.clamp(p.z + 1.5, FIELD.minZ + 1, FIELD.maxZ - 1);
+  pickups.spawn('clock', x, z);
+  spawnFloater(new THREE.Vector3(p.x, 2.4, p.z), '⏰ 快来拿钟!', 'time');
+  audio.tick();
 }
 
 function failPull() {
@@ -459,6 +477,23 @@ function handleMoleEvent(kind, carryData, mole) {
     shake(0.22, 0.35);
     fx.emit('redstar', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.8, up: 2.2, size: 0.3, gravity: 3 });
     updateHud();
+  } else if (kind === 'recovered') {
+    // 追夺截停带赃鼹鼠：双倍分 + 回时 + 连击
+    const gained = Math.round((carryData.type.score || 10) * 2);
+    GAME.score += gained;
+    GAME.combo += 1;
+    GAME.comboTimer = 5;
+    GAME.maxCombo = Math.max(GAME.maxCombo, GAME.combo);
+    const tb = pullTimeBonus(carryData.type);
+    if (tb > 0) GAME.timeLeft += tb;
+    audio.scare();
+    audio.powerup();
+    spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), `+${gained} 追回萝卜!`, 'big');
+    carryData.plant.visible = true;
+    carryData.state = 'growing';
+    carryData.growth = Math.max(carryData.growth, 0.5);
+    fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 10, { speed: 2, up: 2.4, size: 0.32, gravity: 3 });
+    updateHud();
   } else if (kind === 'dropped') {
     // 被吓跑，丢下萝卜
     audio.scare();
@@ -475,11 +510,15 @@ function handleMoleEvent(kind, carryData, mole) {
 function checkMoleCollision() {
   const p = bunny.group.position;
   for (const m of moles.moles) {
-    if (m.state === 'scared' || m.state === 'fleeing') continue;
+    if (m.state === 'scared') continue;
+    if (m.state === 'fleeing' && !m.carry) continue; // 空手逃跑的不追
     const d = Math.hypot(m.mesh.position.x - p.x, m.mesh.position.z - p.z);
     if (d < 1.1) {
+      const wasFleeing = m.state === 'fleeing';
       if (moles.scareMole(m)) {
-        if (!m.carry) {
+        if (wasFleeing) {
+          m.recover = true; // 带赃逃跑被截 → 0.7s 后 recovered 双倍奖励
+        } else if (!m.carry) {
           GAME.score += 5;
           spawnFloater(new THREE.Vector3(p.x, 2.2, p.z), '+5 哼!, 不许偷萝卜', '');
           updateHud();
@@ -551,6 +590,7 @@ function startGame() {
   GAME.fertTimer = 0;
   GAME.lastTickSec = -1;
   moleTimer = 6;
+  rescue15 = false; rescue8 = false; raidTimer = 20;
   TUNING.growMult = DIFF.growMult;
   moles.setMax(DIFF.maxMoles);
   moles.setPullTimeMult(DIFF.pullTimeMult);
@@ -796,6 +836,9 @@ const moveDir = new THREE.Vector3();
 function updatePlaying(dt) {
   // --- 倒计时 ---
   GAME.timeLeft -= dt;
+  // 残局保底时钟：越残越容易续
+  if (GAME.timeLeft <= 15 && !rescue15) { rescue15 = true; rescueClock(); }
+  if (GAME.timeLeft <= 8 && !rescue8) { rescue8 = true; rescueClock(); }
   const sec = Math.ceil(GAME.timeLeft);
   if (sec !== GAME.lastTickSec) {
     GAME.lastTickSec = sec;
@@ -935,13 +978,33 @@ function updatePlaying(dt) {
   if (moleTimer <= 0) {
     const ripeCount = radishes.filter(r => r.data.state === 'ripe').length;
     if (ripeCount >= 2) {
-      const m = moles.spawnMole(radishes);
+      const m = moles.spawnMole(radishes, bunny.group.position);
       if (m) audio.mole();
     }
     moleTimer = DIFF.moleGap[0] + Math.random() * (DIFF.moleGap[1] - DIFF.moleGap[0]);
   }
-  moles.update(dt, elapsed, radishes, handleMoleEvent, camera);
+  // 突袭事件：normal/hard 每 22-32s 若成熟 ≥3 连刷 2 只
+  raidTimer -= dt;
+  if (raidTimer <= 0) {
+    raidTimer = 22 + Math.random() * 10;
+    if (diffKey !== 'easy') {
+      const ripeN = radishes.filter(r => r.data.state === 'ripe').length;
+      if (ripeN >= 3) {
+        const a = moles.spawnMole(radishes, bunny.group.position);
+        const b = moles.spawnMole(radishes, bunny.group.position);
+        if (a || b) {
+          spawnFloater(new THREE.Vector3(bunny.group.position.x, 2.6, bunny.group.position.z), '⚠ 鼠袭!', 'bad');
+          audio.mole();
+        }
+      }
+    }
+  }
+  moles.update(dt, elapsed, radishes, handleMoleEvent, camera, bunny.group.position);
   checkMoleCollision();
+  minimap.update({
+    radishes, moles: moles.moles, burrows: moles.burrows,
+    plugged: i => moles.isPlugged(i), player: bunny.group.position, t: elapsed,
+  });
 
   // --- 道具 ---
   pickups.checkCollision(bunny.group.position);
@@ -1033,6 +1096,8 @@ window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, game
   setBunnyStyle: k => { if (BUNNY_STYLES[k]) { bunnyStyle = k; bunny.setStyle(k); refreshStyleUI(); } },
   getBunnyStyle: () => bunnyStyle,
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
+  debugTimeBonus: () => pullTimeBonus({ time: 2 }),
+  resetRescue: () => { rescue15 = false; rescue8 = false; },
   corkDebug: {
     spawn: (x, z) => {
       // 调试用强制刷新：场上已有塞子（自然刷新的）先清掉，保证新塞子真的落在脚边

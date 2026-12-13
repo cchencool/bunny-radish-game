@@ -23,7 +23,32 @@ export function createMoleManager(scene) {
     hole.rotation.x = -Math.PI / 2;
     hole.position.set(x, 0.33, z);
     scene.add(hole);
-    burrows.push({ x, z, i: burrows.length });
+    burrows.push({ x, z, i: burrows.length, mound, hole });
+  }
+
+  // 红"!"目标标记：锁定萝卜头顶 sprite（复用 radish mark 画法换红墨）
+  const markerTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d');
+    x.font = '900 54px sans-serif';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = 9; x.strokeStyle = '#2b2320';
+    x.strokeText('!', 32, 36);
+    x.fillStyle = '#e03131';
+    x.fillText('!', 32, 36);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  function makeMarker() {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: markerTex, transparent: true, depthTest: false }));
+    s.scale.set(0.7, 0.7, 1);
+    s.renderOrder = 998;
+    scene.add(s);
+    return s;
+  }
+  function removeMarker(m) {
+    if (m.marker) { scene.remove(m.marker); m.marker = null; }
   }
 
   // 塞子机制：被塞住的地洞不能出鼹鼠；始终保留至少 2 个open洞
@@ -106,12 +131,22 @@ export function createMoleManager(scene) {
   let pullTimeMult = 1;
   function setPullTimeMult(m) { pullTimeMult = m; }
 
-  function spawnMole(radishes) {
+  function spawnMole(radishes, playerPos) {
     if (moles.length >= maxMoles) return null;
     // 选一个没有鼹鼠占用且没被塞住的地洞
     const free = burrows.filter(b => !pluggedFlags[b.i] && !moles.some(m => m.burrow === b));
     if (!free.length) return null;
-    const burrow = free[Math.floor(Math.random() * free.length)];
+    // 60% 偏向离玩家最近的 open 洞（威胁发生在行动区），40% 均匀随机
+    let burrow;
+    if (playerPos && Math.random() < 0.6) {
+      burrow = free.reduce((best, b) => {
+        const d = (b.x - playerPos.x) ** 2 + (b.z - playerPos.z) ** 2;
+        const bd = (best.x - playerPos.x) ** 2 + (best.z - playerPos.z) ** 2;
+        return d < bd ? b : best;
+      });
+    } else {
+      burrow = free[Math.floor(Math.random() * free.length)];
+    }
 
     const mesh = buildMoleMesh();
     mesh.position.set(burrow.x, -1.0, burrow.z); // 埋在地下
@@ -120,7 +155,7 @@ export function createMoleManager(scene) {
     const mole = {
       mesh,
       burrow,
-      state: 'emerging', // emerging | hunting | stealing | fleeing | scared
+      state: 'telegraph', // telegraph | emerging | hunting | stealing | fleeing | scared
       t: 0,
       target: null,
       carry: null, // 偷到的萝卜 mesh
@@ -130,25 +165,40 @@ export function createMoleManager(scene) {
     return mole;
   }
 
-  // radishes: 场上萝卜数组（含 data）; camera 用于偷取进度条朝向
-  function update(dt, t, radishes, onEvent, camera) {
+  // radishes: 场上萝卜数组（含 data）; camera 用于偷取进度条朝向; playerPos 用于目标加权与出洞偏向
+  function update(dt, t, radishes, onEvent, camera, playerPos) {
+    const pp = playerPos || { x: 0, z: 0 };
     for (let i = moles.length - 1; i >= 0; i--) {
       const m = moles[i];
       m.t += dt;
       const pos = m.mesh.position;
 
-      if (m.state === 'emerging') {
+      if (m.state === 'telegraph') {
+        // 出洞预告 1.2s：土丘抖动 + 洞眼脉冲，让玩家提前感知
+        m.burrow.mound.position.x = m.burrow.x + Math.sin(t * 42) * 0.05;
+        m.burrow.mound.position.z = m.burrow.z + Math.cos(t * 37) * 0.04;
+        const hs = 1 + Math.sin(t * 24) * 0.18;
+        m.burrow.hole.scale.set(hs, hs, 1);
+        if (m.t > 1.2) {
+          m.burrow.mound.position.set(m.burrow.x, 0.1, m.burrow.z);
+          m.burrow.hole.scale.set(1, 1, 1);
+          m.state = 'emerging'; m.t = 0;
+        }
+      } else if (m.state === 'emerging') {
         pos.y = Math.min(0, pos.y + dt * 1.6);
         if (pos.y >= 0) { m.state = 'hunting'; m.t = 0; }
       } else if (m.state === 'hunting') {
-        // 找最近的成熟萝卜
+        // 目标 AI：价值 + 玩家邻近 + 随机 加权，替代"只取最近"
         if (!m.target || m.target.data.state !== 'ripe') {
           const ripe = radishes.filter(r => r.data.state === 'ripe');
-          m.target = ripe.length ? ripe.reduce((best, r) => {
-            const d = (r.data.x - pos.x) ** 2 + (r.data.z - pos.z) ** 2;
-            const bd = (best.data.x - pos.x) ** 2 + (best.data.z - pos.z) ** 2;
-            return d < bd ? r : best;
-          }) : null;
+          let best = null, bw = -1;
+          for (const r of ripe) {
+            const w = 0.5 * ((r.data.type.score || 10) / 50)
+              + 0.25 * (1 - Math.min(1, Math.hypot(r.data.x - pp.x, r.data.z - pp.z) / 18))
+              + 0.25 * Math.random();
+            if (w > bw) { bw = w; best = r; }
+          }
+          m.target = best;
         }
         if (!m.target) {
           // 没萝卜可偷，等一会再找
@@ -198,6 +248,7 @@ export function createMoleManager(scene) {
           pos.y -= dt * 2.2;
           if (m.carry && m.carry.state === 'stolen') m.carry.state = 'stolen-gone';
           if (pos.y < -1.2) {
+            removeMarker(m);
             scene.remove(m.mesh);
             moles.splice(i, 1);
             continue;
@@ -215,17 +266,27 @@ export function createMoleManager(scene) {
         if (m.t > 0.7) {
           m.state = 'fleeing'; m.t = 0;
           if (m.carry) {
-            // 丢下萝卜（恢复生长）
-            onEvent('dropped', m.carry, m);
+            // 追夺截停=双倍奖励(recovered)，偷取中吓跑=保萝卜(dropped)
+            onEvent(m.recover ? 'recovered' : 'dropped', m.carry, m);
             m.carry = null;
+            m.recover = false;
           }
         }
+      }
+
+      // 目标标记：锁定中的成熟萝卜头顶红"!"，丢失目标/状态离开即清理
+      const showMark = (m.state === 'hunting' || m.state === 'stealing')
+        && m.target && m.target.data.state === 'ripe';
+      if (showMark && !m.marker) m.marker = makeMarker();
+      if (!showMark && m.marker) removeMarker(m);
+      if (m.marker) {
+        m.marker.position.set(m.target.data.x, 2.05 + Math.sin(t * 5) * 0.12, m.target.data.z);
       }
     }
   }
 
   function scareMole(mole) {
-    if (mole.state === 'scared' || mole.state === 'fleeing') return false;
+    if (mole.state === 'scared') return false;
     mole.state = 'scared';
     mole.t = 0;
     removeBar(mole);
@@ -233,8 +294,9 @@ export function createMoleManager(scene) {
   }
 
   function clear() {
-    for (const m of moles) { removeBar(m); scene.remove(m.mesh); }
+    for (const m of moles) { removeBar(m); removeMarker(m); scene.remove(m.mesh); }
     moles.length = 0;
+    for (const b of burrows) { b.mound.position.set(b.x, 0.1, b.z); b.hole.scale.set(1, 1, 1); }
   }
 
   return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, moles,

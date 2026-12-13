@@ -241,6 +241,9 @@ try {
     G.radishes.forEach(r => { r.data.growth = 1; r.data.state = 'ripe'; });
     G.moles.clear();
     G.moles.spawnMole(G.radishes);
+    // 瞬移到熟萝卜旁，消除寻路距离方差（telegraph 不影响 mesh 定位）
+    const m = G.moles.moles[0];
+    m.mesh.position.set(G.radishes[0].data.x + 1.2, 0, G.radishes[0].data.z);
   });
   let mst = 'none';
   for (let i = 0; i < 100; i++) {
@@ -297,6 +300,90 @@ try {
   const t1 = await page.evaluate(() => window.__GAME__.GAME.timeLeft);
   if (t1 < t0 + 7) throw new Error(`时钟未加时间: ${t0} -> ${t1}`);
   console.log('   ✓ 时钟 +8s 生效');
+
+  console.log('9.9) 鼹鼠威胁重构：密度/小地图/橡皮筋/预告/标记/保底钟/追夺…');
+  // ④ 密度 18
+  const nRad = await page.evaluate(() => window.__GAME__.radishes.length);
+  if (nRad !== 18) throw new Error(`萝卜数 ${nRad} ≠ 18`);
+  // ③ 小地图存在且 playing 可见
+  const mmOk = await page.evaluate(() => {
+    const c = document.getElementById('minimap');
+    return !!c && !document.getElementById('hud').classList.contains('hidden');
+  });
+  if (!mmOk) throw new Error('小地图未显示');
+  // ⑥ 橡皮筋回时
+  const tb = await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.GAME.timeLeft = 60; const hi = G.debugTimeBonus();
+    G.GAME.timeLeft = 5; const lo = G.debugTimeBonus();
+    G.GAME.timeLeft = 60;
+    return { hi, lo };
+  });
+  if (!(tb.lo > tb.hi)) throw new Error('回时未按紧迫度放大');
+  console.log(`   ✓ 密度18 / 小地图 / 橡皮筋回时(残局${tb.lo.toFixed(1)}s vs 满时${tb.hi}s)`);
+
+  // ① telegraph + ② 目标标记
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    G.radishes.forEach(r => { r.data.state = 'ripe'; r.data.mark.visible = true; });
+    G.moles.spawnMole(G.radishes, { x: 0, z: 0 });
+  });
+  const st0 = await page.evaluate(() => window.__GAME__.moles.moles[0].state);
+  if (st0 !== 'telegraph') throw new Error('出洞无 telegraph: ' + st0);
+  let markerSeen = false;
+  for (let i = 0; i < 30 && !markerSeen; i++) {
+    await sleep(150);
+    markerSeen = await page.evaluate(() => {
+      const m = window.__GAME__.moles.moles[0];
+      return !!m && !!m.marker;
+    });
+  }
+  if (!markerSeen) throw new Error('目标红"!"标记未出现');
+  console.log('   ✓ 出洞预告 telegraph + 红"!"目标标记');
+
+  // ⑦ 残局保底时钟
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.resetRescue();
+    G.GAME.timeLeft = 14.9; // 直接跨阈，下一帧触发
+  });
+  await sleep(400);
+  const hasClock = await page.evaluate(() => window.__GAME__.pickups.list.some(p => p.kind === 'clock'));
+  if (!hasClock) throw new Error('15s 阈值未刷保底时钟');
+  console.log('   ✓ 残局保底时钟触发');
+
+  // ⑤ 追夺截停：fleeing 带赃鼹鼠被碰 → 双倍分 + 恢复
+  const sBefore = await page.evaluate(() => window.__GAME__.GAME.score);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    G.pickups.clear();
+    G.moles.spawnMole(G.radishes, G.bunny.group.position);
+    const m = G.moles.moles[0];
+    m.state = 'fleeing'; m.t = 0;
+    m.carry = G.radishes[0].data;
+    G.radishes[0].data.state = 'stolen';
+    G.radishes[0].data.plant.visible = false;
+    G.bunny.group.position.set(m.mesh.position.x + 0.5, 0, m.mesh.position.z);
+  });
+  await sleep(1300);
+  const rec = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const d = G.radishes[0].data;
+    const m = G.moles.moles[0];
+    return {
+      state: d.state, visible: d.plant.visible, score: G.GAME.score, expect: d.type.score * 2, carry: m ? m.carry : null,
+      ms: m ? m.state + (m.recover ? '+rec' : '') : 'none',
+      all: G.moles.moles.map(x => x.state),
+    };
+  });
+  // 恢复后可能因 growth 已满直接回 ripe（合法行为），两者都算恢复
+  if (!['growing', 'ripe'].includes(rec.state) || !rec.visible) {
+    throw new Error(`追夺未恢复萝卜: ${JSON.stringify(rec)}`);
+  }
+  if (rec.score < sBefore + rec.expect - 1) throw new Error(`追夺奖励非双倍: ${sBefore}→${rec.score}, 期望+${rec.expect}`);
+  console.log(`   ✓ 追夺截停：+${rec.expect} 双倍分且萝卜恢复`);
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
