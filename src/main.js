@@ -570,7 +570,10 @@ function startGame() {
   dom.screenOver.classList.add('hidden');
   dom.screenPause.classList.add('hidden');
   dom.hud.classList.remove('hidden');
-  if (isTouchDevice) dom.touch.classList.remove('hidden');
+  if (isTouchDevice) {
+    dom.touch.classList.remove('hidden');
+    dom.joyBase.classList.add('idle'); // 左下角常驻半透明摇杆提示
+  }
   updateHud();
   setTimeHud();
 }
@@ -729,17 +732,22 @@ $('btn-mute').addEventListener('click', () => {
 
 // ================= 触屏控制 =================
 if (isTouchDevice) {
+  // 长按不弹系统菜单，避免拖摇杆时被中断
+  window.addEventListener('contextmenu', e => e.preventDefault());
   const zone = dom.joystickZone;
   const R = 45;
   zone.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const r = zone.getBoundingClientRect(); // 摇杆底座挂在 zone 下，坐标要转 zone 局部
     joy.active = true;
     joy.id = e.pointerId;
     joy.originX = e.clientX;
     joy.originY = e.clientY;
+    dom.joyBase.classList.remove('idle');
     dom.joyBase.style.display = 'block';
-    dom.joyBase.style.left = `${e.clientX - 60}px`;
-    dom.joyBase.style.top = `${e.clientY - 60}px`;
-    zone.setPointerCapture(e.pointerId);
+    dom.joyBase.style.left = `${e.clientX - r.left - 60}px`;
+    dom.joyBase.style.top = `${e.clientY - r.top - 60}px`;
+    try { zone.setPointerCapture(e.pointerId); } catch (_) { /* 合成事件/边缘情况容错 */ }
   });
   zone.addEventListener('pointermove', e => {
     if (!joy.active || e.pointerId !== joy.id) return;
@@ -755,7 +763,11 @@ if (isTouchDevice) {
     if (e.pointerId !== joy.id) return;
     joy.active = false;
     joy.dx = 0; joy.dy = 0;
-    dom.joyBase.style.display = 'none';
+    // 回到低位待机提示，玩家始终能看到摇杆在哪
+    dom.joyBase.style.display = '';
+    dom.joyBase.style.left = '';
+    dom.joyBase.style.top = '';
+    dom.joyBase.classList.add('idle');
     dom.joyKnob.style.transform = 'translate(-50%, -50%)';
   };
   zone.addEventListener('pointerup', endJoy);
