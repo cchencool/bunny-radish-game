@@ -353,8 +353,7 @@ try {
   if (!hasClock) throw new Error('15s 阈值未刷保底时钟');
   console.log('   ✓ 残局保底时钟触发');
 
-  // ⑤ 追夺截停：fleeing 带赃鼹鼠被碰 → 双倍分 + 恢复
-  const sBefore = await page.evaluate(() => window.__GAME__.GAME.score);
+  // ⑤ 追夺截停：fleeing 带赃鼹鼠被碰 → 赃萝卜掉在地上，拾起=直接拔出
   await page.evaluate(() => {
     const G = window.__GAME__;
     G.moles.clear();
@@ -364,26 +363,80 @@ try {
     m.state = 'fleeing'; m.t = 0;
     m.carry = G.radishes[0].data;
     G.radishes[0].data.state = 'stolen';
-    G.radishes[0].data.plant.visible = false;
     G.bunny.group.position.set(m.mesh.position.x + 0.5, 0, m.mesh.position.z);
   });
-  await sleep(1300);
-  const rec = await page.evaluate(() => {
+  await sleep(300); // 第一帧碰撞→scared
+  await page.evaluate(() => window.__GAME__.bunny.group.position.set(0, 0, -6)); // 移开，避免落地即被拾
+  await sleep(700); // scared 0.7s 结束 → 掉落
+  const drop = await page.evaluate(() => {
     const G = window.__GAME__;
     const d = G.radishes[0].data;
-    const m = G.moles.moles[0];
-    return {
-      state: d.state, visible: d.plant.visible, score: G.GAME.score, expect: d.type.score * 2, carry: m ? m.carry : null,
-      ms: m ? m.state + (m.recover ? '+rec' : '') : 'none',
-      all: G.moles.moles.map(x => x.state),
-    };
+    return { state: d.state, vis: d.plant.visible, gy: d.group.position.y, score: G.GAME.score };
   });
-  // 恢复后可能因 growth 已满直接回 ripe（合法行为），两者都算恢复
-  if (!['growing', 'ripe'].includes(rec.state) || !rec.visible) {
-    throw new Error(`追夺未恢复萝卜: ${JSON.stringify(rec)}`);
+  if (drop.state !== 'dropped' || !drop.vis || drop.gy > 0.2) {
+    throw new Error(`赃萝卜未掉在地上: ${JSON.stringify(drop)}`);
   }
-  if (rec.score < sBefore + rec.expect - 1) throw new Error(`追夺奖励非双倍: ${sBefore}→${rec.score}, 期望+${rec.expect}`);
-  console.log(`   ✓ 追夺截停：+${rec.expect} 双倍分且萝卜恢复`);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const d = G.radishes[0].data;
+    G.bunny.group.position.set(d.group.position.x, 0, d.group.position.z);
+  });
+  await sleep(500);
+  const pick = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const d = G.radishes[0].data;
+    return { state: d.state, score: G.GAME.score, expect: d.type.score };
+  });
+  if (pick.state !== 'pulled') throw new Error(`拾起掉落未触发直接拔出: ${JSON.stringify(pick)}`);
+  if (pick.score < drop.score + pick.expect - 1) throw new Error(`拾起掉落未加分: ${JSON.stringify(pick)}`);
+  console.log(`   ✓ 追夺掉落地面 + 拾起按直接拔出(+${pick.expect})`);
+
+  // ⑧ 顶菜走：偷取完成后萝卜吸附鼹鼠头顶（group 被抬离地面）
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    G.moles.spawnMole(G.radishes, G.bunny.group.position);
+    const m = G.moles.moles[0];
+    G.radishes[0].data.state = 'ripe';
+    m.target = G.radishes[0];
+    m.state = 'hunting';
+    m.mesh.position.set(G.radishes[0].data.x + 0.3, 0, G.radishes[0].data.z);
+  });
+  await sleep(250); // 进入 stealing
+  await page.evaluate(() => { const m = window.__GAME__.moles.moles[0]; m.t = 99; });
+  await sleep(250); // 偷取完成 → fleeing 顶载
+  const carry = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    const d = G.radishes[0].data;
+    return { state: m.state, gy: d.group.position.y, carry: !!m.carry, vis: d.plant.visible };
+  });
+  if (carry.state !== 'fleeing' || !carry.carry || carry.gy < 0.5 || !carry.vis) {
+    throw new Error(`鼹鼠未顶菜走: ${JSON.stringify(carry)}`);
+  }
+  console.log('   ✓ 鼹鼠顶赃走');
+  await page.evaluate(() => window.__GAME__.moles.clear());
+
+  // ⑨ 回洞避塞：原洞被塞 → fleeTo 改选 open 洞
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    const m = G.moles.spawnMole(G.radishes, G.bunny.group.position);
+    m.state = 'fleeing'; m.t = 0;
+    G.moles.setPlugged(m.burrow.i, true);
+  });
+  await sleep(300);
+  const ret = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    return { flee: m.fleeTo ? m.fleeTo.i : -1, orig: m.burrow.i, open: G.moles.isPlugged(m.fleeTo.i) === false };
+  });
+  if (ret.flee === ret.orig || !ret.open) throw new Error(`逃跑回洞未避开塞住洞: ${JSON.stringify(ret)}`);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.setPlugged(G.moles.moles[0].burrow.i, false);
+  });
+  console.log('   ✓ 逃跑回洞避开塞住洞');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

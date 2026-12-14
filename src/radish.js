@@ -217,8 +217,8 @@ export function createRadish(x, z) {
   if (data.growth >= 1) data.state = 'ripe';
 
   function update(dt, t) {
-    // 已拔起/被偷走的萝卜：视觉由外部动画接管
-    if (data.state === 'pulled' || data.state === 'stolen' || data.state === 'stolen-gone') return;
+    // 已拔起/被偷走/掉地上的萝卜：视觉由外部动画接管
+    if (data.state === 'pulled' || data.state === 'stolen' || data.state === 'stolen-gone' || data.state === 'dropped') return;
     if (data.state === 'growing') {
       bodyMat.emissiveIntensity = 0;
       data.growth = Math.min(1, data.growth + dt / (type.growTime * TUNING.growMult * data.growMult));
@@ -253,6 +253,7 @@ export function createRadish(x, z) {
     data.growth = 0;
     data.growMult = 0.65 + Math.random() * 0.7; // 重长也随机
     data.pullProgress = 0;
+    data.group.position.set(data.x, 0, data.z); // 从掉落地/飞行位归回田里
     bodyMat.emissiveIntensity = 0;
     plant.visible = true;
     plant.scale.setScalar(0.25);

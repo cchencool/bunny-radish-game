@@ -121,6 +121,19 @@ export function createMoleManager(scene) {
     return g;
   }
 
+  // 逃跑回洞选位：没被塞住且没被其他鼹鼠占用/选中的最近洞
+  function pickFreeBurrow(pos, self) {
+    const free = burrows.filter(b => !pluggedFlags[b.i]
+      && !moles.some(o => o !== self && (o.burrow === b || o.fleeTo === b)));
+    const pool = free.length ? free : burrows.filter(b => !pluggedFlags[b.i]);
+    if (!pool.length) return self.burrow; // 极端兜底（不变量保证 open≥2，基本不会走到）
+    return pool.reduce((best, b) => {
+      const d = (b.x - pos.x) ** 2 + (b.z - pos.z) ** 2;
+      const bd = (best.x - pos.x) ** 2 + (best.z - pos.z) ** 2;
+      return d < bd ? b : best;
+    });
+  }
+
   let maxMoles = 2;
   function setMax(n) { maxMoles = n; }
 
@@ -241,13 +254,19 @@ export function createMoleManager(scene) {
           onEvent('stolen', m.carry, m);
         }
       } else if (m.state === 'fleeing') {
-        const dx = m.burrow.x - pos.x, dz = m.burrow.z - pos.z;
+        // 回洞目标避开被塞住/被占用的洞（玩家中途塞洞也会在下帧重新选）
+        if (!m.fleeTo || pluggedFlags[m.fleeTo.i]
+          || moles.some(o => o !== m && (o.burrow === m.fleeTo || o.fleeTo === m.fleeTo))) {
+          m.fleeTo = pickFreeBurrow(pos, m);
+        }
+        const dx = m.fleeTo.x - pos.x, dz = m.fleeTo.z - pos.z;
         const dist = Math.hypot(dx, dz);
         if (dist < 0.3) {
           // 打洞逃跑
           pos.y -= dt * 2.2;
           if (m.carry && m.carry.state === 'stolen') m.carry.state = 'stolen-gone';
           if (pos.y < -1.2) {
+            if (m.carry) onEvent('escaped', m.carry, m); // 带着赃物下洞：田里之后重长
             removeMarker(m);
             scene.remove(m.mesh);
             moles.splice(i, 1);
@@ -272,6 +291,12 @@ export function createMoleManager(scene) {
             m.recover = false;
           }
         }
+      }
+
+      // 顶赃走：偷到的萝卜吸附在鼹鼠头顶一起跑/转圈
+      if (m.carry && (m.state === 'fleeing' || m.state === 'scared')) {
+        m.carry.group.position.set(pos.x, pos.y + 0.95, pos.z);
+        m.carry.plant.rotation.z = Math.sin(t * 12) * 0.08;
       }
 
       // 目标标记：锁定中的成熟萝卜头顶红"!"，丢失目标/状态离开即清理

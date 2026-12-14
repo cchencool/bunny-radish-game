@@ -350,8 +350,43 @@ function endPull() {
   dom.pullUI.classList.add('hidden');
 }
 
-function succeedPull() {
-  const rad = PULL.radish;
+// 掉在地上的赃萝卜：鼹鼠被截停后掉落，走过去拾起 = 直接拔出
+const drops = [];
+function radOfData(d) { return radishes.find(r => r.data === d); }
+function dropRadishOnGround(d, x, z) {
+  const rad = radOfData(d);
+  if (!rad) return;
+  d.state = 'dropped';
+  d.mark.visible = false;
+  d.plant.visible = true;
+  d.plant.rotation.set(0, 0, 0);
+  d.group.position.set(x, 0, z);
+  drops.push({ rad, y: 1.05, vy: 0.6, bounces: 0 });
+}
+function updateDrops(dt, t) {
+  const p = bunny.group.position;
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const it = drops[i];
+    const d = it.rad.data;
+    it.vy -= 12 * dt;
+    it.y += it.vy * dt;
+    if (it.y <= 0.12) {
+      it.y = 0.12;
+      if (it.bounces < 1 && it.vy < -1.2) { it.vy = -it.vy * 0.35; it.bounces++; } // 落地弹一下
+      else it.vy = 0;
+    }
+    d.plant.position.y = it.y;
+    d.plant.rotation.z = it.vy !== 0 ? Math.sin(it.y * 9) * 0.12 : Math.sin(t * 3 + d.id) * 0.05;
+    if (Math.hypot(d.group.position.x - p.x, d.group.position.z - p.z) < 0.9) {
+      drops.splice(i, 1);
+      succeedPull(it.rad); // 拾起作为直接拔出处理（连击/得分/回时/飞篮）
+      spawnFloater(new THREE.Vector3(d.group.position.x, 1.8, d.group.position.z), '🥕 拾起!', 'big');
+      fx.emit('star', new THREE.Vector3(d.group.position.x, 1.0, d.group.position.z), 6, { speed: 1.6, up: 2.0, size: 0.3, gravity: 3 });
+    }
+  }
+}
+
+function succeedPull(rad = PULL.radish) {
   const type = rad.data.type;
   endPull();
 
@@ -374,15 +409,17 @@ function succeedPull() {
   if (GAME.combo >= 2) audio.combo(GAME.combo);
 
   const label = fertMult > 1 ? `+${gained} ✨x2` : `+${gained}`;
-  spawnFloater(new THREE.Vector3(rad.data.x, 1.5, rad.data.z), label, GAME.combo >= 3 ? 'big' : '');
+  const wp = rad.data.plant.getWorldPosition(new THREE.Vector3()); // 掉落在地的萝卜飘字跟随实际位置
+  const by = wp.y;
+  spawnFloater(wp.setY(by + 1.5), label, GAME.combo >= 3 ? 'big' : '');
   if (GAME.combo >= 2) {
-    spawnFloater(new THREE.Vector3(rad.data.x, 2.3, rad.data.z), `连击 x${GAME.combo}!`, 'big');
+    spawnFloater(wp.setY(by + 2.3), `连击 x${GAME.combo}!`, 'big');
   }
   // 拔萝卜回时间（橡皮筋）：越残越容易续，残局最高 ×2.5
   const timeBonus = pullTimeBonus(rad.data.type);
   if (timeBonus > 0) {
     GAME.timeLeft += timeBonus;
-    spawnFloater(new THREE.Vector3(rad.data.x, 3.0, rad.data.z), `⏰ +${Math.round(timeBonus)}s`, 'time');
+    spawnFloater(wp.setY(by + 3.0), `⏰ +${Math.round(timeBonus)}s`, 'time');
   }
   // juice：泥土爆发 + 星星 + hit-stop + FOV punch + 高连击旋转跳
   fx.emit('dirt', new THREE.Vector3(rad.data.x, 0.5, rad.data.z), 10, { speed: 2.4, up: 3.0, size: 0.3 });
@@ -472,38 +509,26 @@ function handleMoleEvent(kind, carryData, mole) {
     GAME.comboTimer = 0;
     audio.steal();
     spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), `-${DIFF.stealPenalty} 被鼹鼠偷走了!`, 'bad');
-    carryData.plant.visible = false; // 萝卜被鼹鼠扛走
-    regrowQueue.push({ data: carryData, timer: 3 });
+    // 萝卜被鼹鼠顶在头上带走（mole.js 负责顶载视觉）；逃掉则 escaped 事件让田里重长
     shake(0.22, 0.35);
     fx.emit('redstar', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.8, up: 2.2, size: 0.3, gravity: 3 });
     updateHud();
   } else if (kind === 'recovered') {
-    // 追夺截停带赃鼹鼠：双倍分 + 回时 + 连击
-    const gained = Math.round((carryData.type.score || 10) * 2);
-    GAME.score += gained;
-    GAME.combo += 1;
-    GAME.comboTimer = 5;
-    GAME.maxCombo = Math.max(GAME.maxCombo, GAME.combo);
-    const tb = pullTimeBonus(carryData.type);
-    if (tb > 0) GAME.timeLeft += tb;
+    // 追夺截停：赃萝卜掉在地上（不再闪回坑里），走过去拾起=直接拔出
     audio.scare();
-    audio.powerup();
-    spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), `+${gained} 追回萝卜!`, 'big');
-    carryData.plant.visible = true;
-    carryData.state = 'growing';
-    carryData.growth = Math.max(carryData.growth, 0.5);
+    dropRadishOnGround(carryData, mole.mesh.position.x, mole.mesh.position.z);
+    spawnFloater(new THREE.Vector3(carryData.x, 1.8, carryData.z), '掉出来了! 快去捡!', 'big');
     fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 10, { speed: 2, up: 2.4, size: 0.32, gravity: 3 });
-    updateHud();
   } else if (kind === 'dropped') {
-    // 被吓跑，丢下萝卜
+    // 偷取中吓跑：萝卜同样掉在地上
     audio.scare();
-    GAME.score += 15;
-    spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), '+15 吓跑鼹鼠!', '');
-    carryData.plant.visible = true;
-    carryData.state = 'growing';
-    carryData.growth = Math.max(carryData.growth, 0.5);
+    dropRadishOnGround(carryData, mole.mesh.position.x, mole.mesh.position.z);
+    spawnFloater(new THREE.Vector3(carryData.x, 1.8, carryData.z), '萝卜掉地上了!', '');
     fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.6, up: 2, size: 0.3, gravity: 3 });
-    updateHud();
+  } else if (kind === 'escaped') {
+    // 带赃下洞逃走：原田里 3s 后重长
+    regrowQueue.push({ data: carryData, timer: 3 });
+    carryData.plant.visible = false;
   }
 }
 
@@ -599,6 +624,7 @@ function startGame() {
   endPull();
   moles.clear();
   pickups.clear();
+  drops.length = 0;
   fx.clear();
   resetCork();
   hitstop = 0; shakeTime = 0; fovT = 0; bunnySpin = 0;
@@ -937,6 +963,7 @@ function updatePlaying(dt) {
 
   // --- 萝卜 ---
   for (const rad of radishes) rad.update(dt, elapsed);
+  updateDrops(dt, elapsed);
   for (let i = regrowQueue.length - 1; i >= 0; i--) {
     const q = regrowQueue[i];
     q.timer -= dt;
