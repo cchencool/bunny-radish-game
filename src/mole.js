@@ -121,6 +121,52 @@ export function createMoleManager(scene) {
     return g;
   }
 
+  // 软碰撞：鼹鼠在菜地跑动时切向绕开其他作物，不穿模（目标/已离地状态除外）
+  // 径向推回只减速不侧绕，故取切向分量 + 侧向选择（从哪侧接近就从哪侧绕）
+  function avoidVec(pos, radishes, exclude, dirX, dirZ, m) {
+    let ax = 0, az = 0;
+    for (const r of radishes) {
+      const d = r.data;
+      if (d === exclude) continue;
+      if (d.state !== 'growing' && d.state !== 'ripe' && d.state !== 'pulling' && d.state !== 'dropped') continue;
+      const dx = pos.x - d.x, dz = pos.z - d.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1.6 || dist < 1e-4) continue;
+      const ox = dx / dist, oz = dz / dist;
+      const cross = dirX * oz - dirZ * ox;
+      // 侧向承诺：cross 死区内用鼹鼠持久偏好，避免正面冲头时侧向逐帧翻转自我抵消
+      const side = cross > 0.15 ? 1 : cross < -0.15 ? -1 : (m.avoidSide || 1);
+      if (dist < 1.0 && m) m.avoidSide = side;
+      // 近场推：进入半径后越近越强
+      let push = dist < 1.0 ? 2.2 * Math.pow((1.0 - dist) / 1.0, 1.5) : 0;
+      // 预测推：航向将在 1.6 内扫到这株作物时提前侧绕（正面高速冲头也能绕开）
+      const proj = -dx * dirX - dz * dirZ; // 作物在正前方的距离
+      if (proj > 0 && proj < 1.6) {
+        const perp = Math.abs(cross) * dist;
+        if (perp < 1.0) push = Math.max(push, (1 - perp) * (1 - proj / 1.6) * 2.6);
+      }
+      if (push > 0) {
+        ax += oz * side * push;
+        az += -ox * side * push;
+      }
+    }
+    return { ax, az };
+  }
+
+  // 子步积分：低帧率大 dt 一步跨出避让区，拆成 ≤0.05s 子步让侧绕累积生效
+  function moveWithAvoid(m, pos, dx, dz, dist, speed, dt, radishes, exclude) {
+    const steps = Math.max(1, Math.ceil(dt / 0.05));
+    const sdt = dt / steps;
+    const dirX = dx / dist, dirZ = dz / dist;
+    for (let s = 0; s < steps; s++) {
+      const av = avoidVec(pos, radishes, exclude, dirX, dirZ, m);
+      let ndx = dirX + av.ax, ndz = dirZ + av.az;
+      const nl = Math.hypot(ndx, ndz) || 1;
+      pos.x += (ndx / nl) * speed * sdt;
+      pos.z += (ndz / nl) * speed * sdt;
+    }
+  }
+
   // 逃跑回洞选位：没被塞住且没被其他鼹鼠占用/选中的最近洞
   function pickFreeBurrow(pos, self) {
     const free = burrows.filter(b => !pluggedFlags[b.i]
@@ -230,8 +276,7 @@ export function createMoleManager(scene) {
             m.bar = buildBar();
             scene.add(m.bar);
           } else {
-            pos.x += (dx / dist) * m.speed * dt;
-            pos.z += (dz / dist) * m.speed * dt;
+            moveWithAvoid(m, pos, dx, dz, dist, m.speed, dt, radishes, m.target ? m.target.data : null);
             m.mesh.rotation.y = Math.atan2(dx, dz);
             // 走路颠簸
             pos.y = Math.abs(Math.sin(m.t * 10)) * 0.12;
@@ -277,8 +322,7 @@ export function createMoleManager(scene) {
             continue;
           }
         } else {
-          pos.x += (dx / dist) * m.speed * 1.6 * dt;
-          pos.z += (dz / dist) * m.speed * 1.6 * dt;
+          moveWithAvoid(m, pos, dx, dz, dist, m.speed * 1.6, dt, radishes, m.carry ? m.carry : null);
           pos.y = Math.abs(Math.sin(m.t * 12)) * 0.15;
           m.mesh.rotation.y = Math.atan2(dx, dz);
         }

@@ -467,6 +467,33 @@ try {
   if (mid.score < s10 + 5) throw new Error(`抓现行应 +5: ${JSON.stringify(mid)}`);
   console.log('   ✓ 偷取中吓跑：萝卜留地 + 空手逃 + 5 分');
 
+  // ⑪ 软碰撞：逃跑直线穿过萝卜时会被绕开，不穿模
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    const m = G.moles.spawnMole(G.radishes, G.bunny.group.position);
+    const r0 = G.radishes[0].data;
+    r0.state = 'ripe'; r0.plant.visible = true; // 排除前段 pulled 残留
+    m.state = 'fleeing'; m.t = 0;
+    m.mesh.position.set(r0.x, 0, r0.z - 1.5);
+    m.fleeTo = { x: r0.x, z: r0.z + 6 }; // 穿心直线路径
+  });
+  let minD = 99;
+  for (let i = 0; i < 12; i++) {
+    await sleep(80);
+    const d = await page.evaluate(() => {
+      const G = window.__GAME__;
+      const m = G.moles.moles[0];
+      if (!m) return 99;
+      const r0 = G.radishes[0].data;
+      return Math.hypot(m.mesh.position.x - r0.x, m.mesh.position.z - r0.z);
+    });
+    if (d < minD) minD = d;
+  }
+  if (minD < 0.5) throw new Error(`鼹鼠穿模萝卜: 最近距离 ${minD.toFixed(2)}`);
+  await page.evaluate(() => window.__GAME__.moles.clear());
+  console.log(`   ✓ 鼹鼠绕开萝卜不穿模(最近 ${minD.toFixed(2)})`);
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));
