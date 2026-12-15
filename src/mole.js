@@ -203,7 +203,9 @@ export function createMoleManager(scene) {
       } else if (m.state === 'hunting') {
         // 目标 AI：价值 + 玩家邻近 + 随机 加权，替代"只取最近"
         if (!m.target || m.target.data.state !== 'ripe') {
-          const ripe = radishes.filter(r => r.data.state === 'ripe');
+          // 排除已被其他鼹鼠锁定偷取中的萝卜，避免双鼹鼠同偷一根
+          const ripe = radishes.filter(r => r.data.state === 'ripe'
+            && !moles.some(o => o !== m && o.target === r));
           let best = null, bw = -1;
           for (const r of ripe) {
             const w = 0.5 * ((r.data.type.score || 10) / 50)
@@ -223,8 +225,8 @@ export function createMoleManager(scene) {
             m.state = 'stealing'; m.t = 0;
             // 拔取公式同兔子，但整体放慢（MOLE_SLOW），给玩家反应窗口
             m.pullTime = Math.max(1.2, m.target.data.type.presses * 0.18) * pullTimeMult * MOLE_SLOW;
-            m.target.data.state = 'stolen';
-            m.carry = m.target.data;
+            // 注意：偷取完成前萝卜仍在地里（state 保持 ripe、carry 为空），
+            // 此时被吓跑 = 萝卜留在地里、鼹鼠空手逃；完成后才顶赃
             m.bar = buildBar();
             scene.add(m.bar);
           } else {
@@ -251,6 +253,8 @@ export function createMoleManager(scene) {
           m.state = 'fleeing'; m.t = 0;
           m.mesh.rotation.z = 0;
           removeBar(m);
+          m.target.data.state = 'stolen';
+          m.carry = m.target.data; // 拔出来了才顶在头上
           onEvent('stolen', m.carry, m);
         }
       } else if (m.state === 'fleeing') {
@@ -285,8 +289,8 @@ export function createMoleManager(scene) {
         if (m.t > 0.7) {
           m.state = 'fleeing'; m.t = 0;
           if (m.carry) {
-            // 追夺截停=双倍奖励(recovered)，偷取中吓跑=保萝卜(dropped)
-            onEvent(m.recover ? 'recovered' : 'dropped', m.carry, m);
+            // 只有"带赃逃跑被截停"才会丢赃（recovered）；偷取中吓跑 carry 为空，空手逃
+            onEvent('recovered', m.carry, m);
             m.carry = null;
             m.recover = false;
           }

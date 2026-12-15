@@ -438,6 +438,35 @@ try {
   });
   console.log('   ✓ 逃跑回洞避开塞住洞');
 
+  // ⑩ 偷取中吓跑：萝卜留在地里(ripe)、鼹鼠空手逃、+5 分，不掉落
+  const s10 = await page.evaluate(() => window.__GAME__.GAME.score);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    const m = G.moles.spawnMole(G.radishes, G.bunny.group.position);
+    G.radishes[1].data.state = 'ripe';
+    m.target = G.radishes[1];
+    m.state = 'hunting';
+    m.mesh.position.set(G.radishes[1].data.x + 0.3, 0, G.radishes[1].data.z);
+  });
+  await sleep(250); // 进入 stealing（拔取未完成）
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    G.bunny.group.position.set(m.mesh.position.x + 0.5, 0, m.mesh.position.z);
+  });
+  await sleep(1100); // scared 0.7s → 空手逃
+  const mid = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    const d = G.radishes[1].data;
+    return { ms: m.state, rs: d.state, score: G.GAME.score };
+  });
+  if (mid.rs !== 'ripe') throw new Error(`偷取中吓跑萝卜不应离地: ${JSON.stringify(mid)}`);
+  if (mid.ms !== 'fleeing') throw new Error(`偷取中吓跑后鼹鼠应逃跑: ${JSON.stringify(mid)}`);
+  if (mid.score < s10 + 5) throw new Error(`抓现行应 +5: ${JSON.stringify(mid)}`);
+  console.log('   ✓ 偷取中吓跑：萝卜留地 + 空手逃 + 5 分');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

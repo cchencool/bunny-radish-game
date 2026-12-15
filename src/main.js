@@ -519,12 +519,6 @@ function handleMoleEvent(kind, carryData, mole) {
     dropRadishOnGround(carryData, mole.mesh.position.x, mole.mesh.position.z);
     spawnFloater(new THREE.Vector3(carryData.x, 1.8, carryData.z), '掉出来了! 快去捡!', 'big');
     fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 10, { speed: 2, up: 2.4, size: 0.32, gravity: 3 });
-  } else if (kind === 'dropped') {
-    // 偷取中吓跑：萝卜同样掉在地上
-    audio.scare();
-    dropRadishOnGround(carryData, mole.mesh.position.x, mole.mesh.position.z);
-    spawnFloater(new THREE.Vector3(carryData.x, 1.8, carryData.z), '萝卜掉地上了!', '');
-    fx.emit('star', new THREE.Vector3(carryData.x, 1.2, carryData.z), 6, { speed: 1.6, up: 2, size: 0.3, gravity: 3 });
   } else if (kind === 'escaped') {
     // 带赃下洞逃走：原田里 3s 后重长
     regrowQueue.push({ data: carryData, timer: 3 });
