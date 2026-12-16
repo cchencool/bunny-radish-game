@@ -283,6 +283,15 @@ export function createMoleManager(scene) {
           }
         }
       } else if (m.state === 'stealing') {
+        // 萝卜不再成熟（兔子先拔走/已被拿走）：鼹鼠拔不到，放弃偷取空手逃跑。
+        // 必须逐帧检查：否则兔子先拔完后鼹鼠仍能"完成偷取"——
+        // 把萝卜状态覆写成 stolen，误触发扣分，还会扛着已拔走的萝卜回洞。
+        if (!m.target || m.target.data.state !== 'ripe') {
+          removeBar(m);
+          m.target = null;
+          m.state = 'fleeing'; m.t = 0;
+          continue;
+        }
         // 原地拔萝卜：时长与兔子拔取一致，期间玩家可碰触吓跑它
         // 保护伞生效中：鼹鼠偷不动，慌忙空手逃
         if (shieldFn && shieldFn()) {

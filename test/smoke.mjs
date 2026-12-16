@@ -494,6 +494,57 @@ try {
   await page.evaluate(() => window.__GAME__.moles.clear());
   console.log(`   ✓ 鼹鼠绕开萝卜不穿模(最近 ${minD.toFixed(2)})`);
 
+  // 9.10) 偷取竞态：兔子先拔鼹鼠正在偷的萝卜 → 鼹鼠应放弃空手逃，不扣分、不扛赃回洞
+  const base10 = await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    const d = G.radishes[2].data;
+    d.state = 'ripe'; d.growth = 1; d.plant.visible = true;
+    d.group.position.set(d.x, 0, d.z);
+    const m = G.moles.spawnMole(G.radishes, { x: d.x, z: d.z });
+    if (!m) return null;
+    m.target = G.radishes[2];
+    m.state = 'stealing'; m.t = 0;
+    m.pullTime = 3; // 偷取时长放宽，排除"鼹鼠先完成"方差，专测竞态
+    m.mesh.position.set(d.x + 0.3, 0, d.z);
+    // 兔子站萝卜另一侧：距萝卜 1.5（<1.8 可开拔）、距鼹鼠 1.8（>1.1 不会被碰触吓跑）
+    G.bunny.group.position.set(d.x - 1.5, 0, d.z);
+    return { score: G.GAME.score };
+  });
+  if (!base10) throw new Error('竞态测试鼹鼠生成失败');
+  await page.evaluate(() => window.__GAME__.onPress(0)); // 兔子开始拔（萝卜 → pulling）
+  await sleep(300);
+  const contest10 = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    return { ms: m ? m.state : 'gone', carry: !!(m && m.carry), rs: G.radishes[2].data.state };
+  });
+  if (contest10.ms === 'stealing') throw new Error('竞态：兔子已开拔，鼹鼠不应继续偷取');
+  if (contest10.carry) throw new Error('竞态：鼹鼠不应携带赃物');
+  if (contest10.rs !== 'pulling') throw new Error(`竞态：萝卜应为 pulling 态, 实际 ${contest10.rs}`);
+  let pulled10 = false;
+  for (let i = 0; i < 160 && !pulled10; i++) {
+    const s = await page.evaluate(() => {
+      const G = window.__GAME__;
+      const d = G.radishes[2].data;
+      if (d.state === 'pulled') return 'pulled';
+      G.onPress(0); // pulling 中=连按加速；失败回 ripe 则自动重新开拔
+      return d.state;
+    });
+    pulled10 = s === 'pulled';
+    await sleep(60);
+  }
+  const final10 = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const m = G.moles.moles[0];
+    return { rs: G.radishes[2].data.state, score: G.GAME.score, carry: !!(m && m.carry) };
+  });
+  if (!pulled10 || final10.rs !== 'pulled') throw new Error(`竞态：萝卜应由兔子拔出(pulled), 实际 ${final10.rs}`);
+  if (final10.carry) throw new Error('竞态：鼹鼠不应扛着已拔走的萝卜');
+  if (final10.score < base10.score) throw new Error(`竞态：不应扣分, ${base10.score} -> ${final10.score}`);
+  await page.evaluate(() => window.__GAME__.moles.clear());
+  console.log('   ✓ 兔子先拔：鼹鼠放弃空手逃，不扣分、不扛赃回洞');
+
   // ⑫ 2P 模式：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配色区分
   await page.evaluate(() => window.__GAME__.backToMenu());
   await sleep(120);
