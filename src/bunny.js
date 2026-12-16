@@ -211,13 +211,24 @@ export function createBunny(initStyle) {
       rig.add(tailEnd);
     }
 
-    return { st, bs, rig, body, headGroup, ears, eyes, legs, arms, tail };
+    return { st, bs, rig, body, headGroup, ears, eyes, legs, arms, tail, whiteMat };
+  }
+
+  // 配色区分（2P 用）：身体主毛色 tint，setStyle 后自动重应用
+  let curTint = null;
+  function applyTint() {
+    if (P && P.whiteMat) P.whiteMat.color.set(curTint == null ? 0xffffff : curTint);
+  }
+  function setTint(hex) {
+    curTint = hex;
+    applyTint();
   }
 
   function setStyle(key) {
     if (P) group.remove(P.rig);
     P = build(key);
     group.add(P.rig);
+    applyTint();
   }
   setStyle(initStyle || 'classic');
 
@@ -295,7 +306,9 @@ export function createBunny(initStyle) {
 
   const api = {
     group, animate, faceDirection, state, setStyle,
+    setTint,
     get styleKey() { return P.st.name; },
+    get tint() { return curTint; },
   };
   return api;
 }

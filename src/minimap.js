@@ -10,7 +10,7 @@ export function createMinimap(canvas) {
   const px = x => PAD + (x - FIELD.minX) * sx;
   const pz = z => PAD + (z - FIELD.minZ) * sz;
 
-  function update({ radishes, moles, burrows, plugged, player, t }) {
+  function update({ radishes, moles, burrows, plugged, players, player, t }) {
     ctx.clearRect(0, 0, W, H);
     // 土地底（不透明，保证可读性）
     ctx.fillStyle = '#4a2e16';
@@ -49,14 +49,19 @@ export function createMinimap(canvas) {
       }
     }
 
-    // 玩家白点
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#2b2320';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(px(player.x), pz(player.z), 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // 玩家点：单人白点；双人按配色区分（描边保持可读）
+    const dots = players && players.length
+      ? players.map(pl => ({ pos: pl.bunny.group.position, tint: pl.tint }))
+      : [{ pos: player, tint: 0xffffff }];
+    for (const dot of dots) {
+      ctx.fillStyle = `#${dot.tint.toString(16).padStart(6, '0')}`;
+      ctx.strokeStyle = '#2b2320';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(px(dot.pos.x), pz(dot.pos.z), 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   return { update };

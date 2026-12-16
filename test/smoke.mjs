@@ -494,6 +494,62 @@ try {
   await page.evaluate(() => window.__GAME__.moles.clear());
   console.log(`   ✓ 鼹鼠绕开萝卜不穿模(最近 ${minD.toFixed(2)})`);
 
+  // ⑫ 2P 模式：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配色区分
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(120);
+  await page.click('#btn-start');
+  await sleep(250);
+  const n2 = await page.evaluate(() => window.__GAME__.players.length);
+  if (n2 !== 2) throw new Error(`协作模式应 2 名玩家: ${n2}`);
+  const p2posBefore = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return { a: G.players[0].bunny.group.position.x, b: G.players[1].bunny.group.position.x };
+  });
+  await page.keyboard.down('ArrowLeft');
+  await sleep(400);
+  await page.keyboard.up('ArrowLeft');
+  const p2posAfter = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return { a: G.players[0].bunny.group.position.x, b: G.players[1].bunny.group.position.x };
+  });
+  if (Math.abs(p2posAfter.b - p2posBefore.b) < 0.3) throw new Error(`P2 方向键移动无效: ${JSON.stringify(p2posAfter)}`);
+  if (Math.abs(p2posAfter.a - p2posBefore.a) > 0.05) throw new Error(`双人模式方向键不应移动 P1: ${JSON.stringify(p2posAfter)}`);
+  // P2 用 Enter 独立拔取
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes[0];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    G.players[1].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
+    G.onPress(1);
+  });
+  await sleep(150);
+  const pull2 = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return { act: G.players[1].pull.active, p1: G.players[0].pull.active };
+  });
+  if (!pull2.act) throw new Error('P2 Enter 应开始拔取');
+  if (pull2.p1) throw new Error('P2 拔取不应激活 P1 拔取状态');
+  // 对战：双分 HUD
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  await page.click('.p-btn[data-p="vs"]');
+  await sleep(120);
+  await page.click('#btn-start');
+  await sleep(250);
+  const hud2 = await page.evaluate(() => !document.getElementById('hud-score2-wrap').hidden);
+  if (!hud2) throw new Error('对战模式应显示 P2 分数');
+  // 配色区分
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(120);
+  await page.click('#tint-row2 .tint-btn[data-tint="2"]');
+  const tint = await page.evaluate(() => window.__GAME__.players[1].tint);
+  if (tint !== 0xe8c9a0) throw new Error(`P2 配色未生效: ${tint}`);
+  console.log('   ✓ 2P：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配色区分');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

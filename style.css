@@ -161,16 +161,37 @@ body {
 /* ---------- 选项按钮组（难度/方式） ---------- */
 .diff-label { font-size: 14px; font-weight: 900; color: #8a7460; margin-bottom: 8px; letter-spacing: 2px; }
 .diff-row { display: flex; gap: 10px; margin-bottom: 6px; }
-.diff-btn, .mode-btn, .style-btn {
+.diff-btn, .mode-btn, .style-btn, .p-btn {
   flex: 1; padding: 10px 4px; font-size: 16px; font-weight: 900; color: #8a7460; font-family: inherit;
   background: #fff; border: 3px solid var(--ink); border-radius: 14px; cursor: pointer;
   box-shadow: 0 4px 0 rgba(43,35,32,.45); transition: all .12s;
 }
-.diff-btn:hover, .mode-btn:hover, .style-btn:hover { transform: translateY(-2px); background: var(--paper2); }
-.diff-btn.active, .mode-btn.active, .style-btn.active {
+.diff-btn:hover, .mode-btn:hover, .style-btn:hover, .p-btn:hover { transform: translateY(-2px); background: var(--paper2); }
+.diff-btn.active, .mode-btn.active, .style-btn.active, .p-btn.active {
   color: #fff; background: linear-gradient(180deg, #ffa04d, var(--carrot-deep));
   box-shadow: 0 4px 0 var(--ink); text-shadow: 1px 1px 0 rgba(43,35,32,.4);
 }
+/* P2 拔取条：叠在 P1 条上方 */
+#pull-ui2 { position: absolute; left: 50%; bottom: calc(17% + 118px); transform: translateX(-50%); width: min(440px, 82vw); text-align: center; z-index: 10; pointer-events: none; }
+#pull-label2 {
+  font-size: 17px; font-weight: 900; color: #ffe9f2; margin-bottom: 8px; letter-spacing: 1px;
+  text-shadow: 2px 2px 0 var(--ink), -2px 2px 0 var(--ink), 2px -2px 0 var(--ink), -2px -2px 0 var(--ink);
+}
+#pull-bar-wrap2 {
+  height: 22px; background: rgba(43, 35, 32, .45); border: 3px solid var(--ink); border-radius: 10px;
+  overflow: hidden; transform: skewX(-10deg); box-shadow: 4px 4px 0 rgba(43,35,32,.7);
+}
+#pull-bar2 { height: 100%; width: 0%; background: linear-gradient(90deg, #ff8fb3, #e8443b); transition: width .05s linear; }
+/* 对战模式 HUD 玩家色点 */
+.p-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink); margin-right: 6px; vertical-align: middle; }
+/* 配色选择圆点 */
+.tint-row { gap: 12px; margin-bottom: 10px; }
+.tint-btn {
+  width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--ink); cursor: pointer;
+  box-shadow: 0 3px 0 rgba(43,35,32,.45); transition: all .12s;
+}
+.tint-btn:hover { transform: translateY(-2px); }
+.tint-btn.active { outline: 3px solid var(--carrot-deep); outline-offset: 2px; }
 .diff-desc { font-size: 13px; color: #b08d68; font-weight: 700; margin-bottom: 12px; min-height: 18px; }
 /* 换形象预览：宽屏下卡片左移让出画面，看清新造型 */
 @media (min-width: 900px) {

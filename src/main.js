@@ -26,9 +26,18 @@ const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerH
 const world = buildWorld(scene);
 let bunnyStyle = localStorage.getItem('bunnyRadishStyle');
 if (!BUNNY_STYLES[bunnyStyle]) bunnyStyle = 'ribbon'; // 默认 V4 蝴蝶结版
-const bunny = createBunny(bunnyStyle);
-bunny.group.position.set(0, 0, 7);
-scene.add(bunny.group);
+let bunnyStyle2 = localStorage.getItem('bunnyRadishStyle2');
+if (!BUNNY_STYLES[bunnyStyle2]) bunnyStyle2 = 'scarf';
+let pMode = localStorage.getItem('bunnyRadishPMode');
+if (pMode !== 'coop' && pMode !== 'vs') pMode = '1'; // 1 | coop | vs
+const TINT_COLORS = [0xffffff, 0xffc9de, 0xe8c9a0, 0xbcc8d8]; // 白/粉/奶茶/灰蓝：2P 配色区分
+let tintIdx = [0, 1];
+const bunnyPool = [createBunny(bunnyStyle), createBunny(bunnyStyle2)];
+bunnyPool[0].group.position.set(0, 0, 7);
+bunnyPool[1].group.position.set(2.2, 0, 7);
+scene.add(bunnyPool[0].group);
+scene.add(bunnyPool[1].group); // 双人模式才可见
+const bunny = bunnyPool[0]; // P1 兼容别名（菜单待机 / 调试钩子）
 const moles = createMoleManager(scene);
 const pickups = createPickupManager(scene);
 const minimap = createMinimap(document.getElementById('minimap'));
@@ -38,7 +47,6 @@ const fx = createFx(scene);
 let hitstop = 0;
 let shakeTime = 0, shakeDur = 0.001, shakeAmp = 0;
 let fovT = 0;
-let bunnySpin = 0;
 let dustTimer = 0;
 let stylePreviewT = 0; // 菜单里换形象时相机推近预览
 let stylePreviewTO = 0;
@@ -185,6 +193,8 @@ const dom = {
   buff: $('hud-buff'), buffName: $('hud-buff-name'), buffT: $('hud-buff-t'),
   cork: $('hud-cork'),
   pullUI: $('pull-ui'), pullBar: $('pull-bar'), pullName: $('pull-name'), pullLabel: $('pull-label'),
+  pullUI2: $('pull-ui2'), pullBar2: $('pull-bar2'), pullLabel2: $('pull-label2'),
+  score2: $('hud-score2'), score2Wrap: $('hud-score2-wrap'), pdot1: $('pdot1'), pdot2: $('pdot2'),
   floaters: $('floaters'),
   screenStart: $('screen-start'), screenPause: $('screen-pause'), screenOver: $('screen-over'),
   overScore: $('over-score'), overCount: $('over-count'), overCombo: $('over-combo'),
@@ -212,15 +222,12 @@ let pullMode = localStorage.getItem('bunnyRadishPullMode');
 if (pullMode !== 'mash' && pullMode !== 'hold') pullMode = 'mash';
 let pullTouchHold = false; // 手机按钮按住状态
 let holdSoundTimer = 0;
-const pressTimes = []; // 连按时间戳（1s 窗口），用于计算连按速度
 
 const GAME = {
   state: 'menu', // menu | playing | paused | over
   score: 0,
   timeLeft: DIFF.time,
   radishCount: 0,
-  combo: 0,
-  comboTimer: 0,
   maxCombo: 0,
   best: parseInt(localStorage.getItem('bunnyRadishBest') || '0', 10),
   fertTimer: 0, // 双倍得分剩余时间
@@ -239,15 +246,43 @@ for (let c = 0; c < 6; c++) {
   }
 }
 
-// 拔萝卜状态
-const PULL = {
-  active: false,
-  radish: null,      // radish 对象
-  progress: 0,       // 0..1
-  timeLeft: 0,
-  pressNeeded: 0,
-  holdTime: 0,       // 长按模式所需按住秒数
-};
+// ================= 玩家（单人 / 双人协作 / 双人对战） =================
+function makePull() {
+  return { active: false, radish: null, progress: 0, timeLeft: 0, holdTime: 0 };
+}
+// 每名玩家独立：拔取状态 / 连击 / 分数（对战）/ 旋转跳
+const players = [];
+function makePlayer(idx) {
+  return {
+    idx,
+    bunny: bunnyPool[idx],
+    style: idx === 0 ? bunnyStyle : bunnyStyle2,
+    tint: TINT_COLORS[tintIdx[idx]],
+    score: 0, pulls: 0,
+    combo: 0, comboTimer: 0, maxCombo: 0,
+    pull: makePull(),
+    pressTimes: [],
+    spin: 0,
+    moving: false,
+  };
+}
+function resetPlayers() {
+  players.length = 0;
+  players.push(makePlayer(0));
+  if (pMode !== '1') players.push(makePlayer(1));
+  for (const pl of players) {
+    pl.bunny.setStyle(pl.style);
+    pl.bunny.setTint(pl.tint);
+  }
+  bunnyPool[1].group.visible = players.length > 1;
+}
+resetPlayers(); // 菜单待机：按所选模式预览兔子
+
+function playerMid() {
+  let x = 0, z = 0;
+  for (const pl of players) { x += pl.bunny.group.position.x; z += pl.bunny.group.position.z; }
+  return { x: x / players.length, z: z / players.length };
+}
 
 // 拔起飞行动画列表
 const flyAnimations = [];
@@ -266,7 +301,8 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if (e.repeat) { keys[e.code] = true; return; }
   keys[e.code] = true;
-  if (e.code === 'Space') onPress();
+  if (e.code === 'Space') onPress(0);
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') onPress(players.length > 1 ? 1 : 0);
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -281,30 +317,57 @@ document.addEventListener('click', e => {
   if (b) b.blur();
 });
 
-const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+const KEYMAPS = [
+  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
+  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' },
+];
 
-function onPress() {
+function readMoveDir(pl) {
+  const d = { x: 0, z: 0 };
+  const km = KEYMAPS[pl.idx];
+  if (players.length === 1) {
+    // 单人：WASD 与方向键都归 P1
+    if (keys.KeyW || keys.ArrowUp) d.z -= 1;
+    if (keys.KeyS || keys.ArrowDown) d.z += 1;
+    if (keys.KeyA || keys.ArrowLeft) d.x -= 1;
+    if (keys.KeyD || keys.ArrowRight) d.x += 1;
+  } else {
+    if (keys[km.up]) d.z -= 1;
+    if (keys[km.down]) d.z += 1;
+    if (keys[km.left]) d.x -= 1;
+    if (keys[km.right]) d.x += 1;
+  }
+  if (pl.idx === 0 && joy.active && (Math.abs(joy.dx) > 0.15 || Math.abs(joy.dy) > 0.15)) {
+    d.x += joy.dx;
+    d.z += joy.dy;
+  }
+  return d;
+}
+
+function onPress(idx = 0) {
   audio.ensure();
   if (GAME.state !== 'playing') return;
-  if (PULL.active) {
+  const pl = players[idx];
+  if (!pl) return;
+  if (pl.pull.active) {
     if (pullMode === 'mash') {
       // 记录连按节奏：基础均速自动上涨，连按越快加速越猛
       const now = performance.now();
-      pressTimes.push(now);
-      while (pressTimes.length && now - pressTimes[0] > 1000) pressTimes.shift();
+      pl.pressTimes.push(now);
+      while (pl.pressTimes.length && now - pl.pressTimes[0] > 1000) pl.pressTimes.shift();
       audio.press();
     }
     // hold 模式由主循环检测按住状态，这里不处理
   } else {
     // 尝试开始拔最近的成熟萝卜
-    const r = findNearRipeRadish();
-    if (r) startPull(r);
+    const r = findNearRipeRadish(pl);
+    if (r) startPull(pl, r);
     else audio.hop();
   }
 }
 
-function findNearRipeRadish(range = 1.8) {
-  const p = bunny.group.position;
+function findNearRipeRadish(pl, range = 1.8) {
+  const p = pl.bunny.group.position;
   let best = null, bestD = range;
   for (const rad of radishes) {
     if (rad.data.state !== 'ripe') continue;
@@ -314,40 +377,49 @@ function findNearRipeRadish(range = 1.8) {
   return best;
 }
 
-function startPull(rad) {
-  PULL.active = true;
-  PULL.radish = rad;
-  PULL.progress = 0.08;
-  PULL.pressNeeded = Math.max(4, Math.round(rad.data.type.presses * DIFF.pressMult));
+// 每名玩家一套拔取 UI（P2 用第二条）
+const pullUIs = [
+  { wrap: dom.pullUI, label: dom.pullLabel, bar: dom.pullBar, name: dom.pullName },
+  { wrap: dom.pullUI2, label: dom.pullLabel2, bar: dom.pullBar2, name: null },
+];
+function startPull(pl, rad) {
+  const P = pl.pull;
+  P.active = true;
+  P.radish = rad;
+  P.progress = 0.08;
   // 均速拔取时长：压缩品种间差距（大萝卜不再离谱地难拔）
-  PULL.holdTime = Math.max(1.2, rad.data.type.presses * 0.18) * DIFF.pressMult * DIFF.pullTimeMult;
-  pressTimes.length = 0;
-  PULL.timeLeft = (4 + rad.data.type.presses * 0.28) * DIFF.pullTimeMult * (pullMode === 'hold' ? 1.4 : 1);
+  P.holdTime = Math.max(1.2, rad.data.type.presses * 0.18) * DIFF.pressMult * DIFF.pullTimeMult;
+  pl.pressTimes.length = 0;
+  P.timeLeft = (4 + rad.data.type.presses * 0.28) * DIFF.pullTimeMult * (pullMode === 'hold' ? 1.4 : 1);
   rad.data.state = 'pulling';
   rad.data.pullProgress = 0;
-  bunny.state.pulling = true;
+  pl.bunny.state.pulling = true;
   // 面向萝卜
-  bunny.group.rotation.y = Math.atan2(rad.data.x - bunny.group.position.x, rad.data.z - bunny.group.position.z);
-  dom.pullUI.classList.remove('hidden');
-  dom.pullName.textContent = `${rad.data.type.name} · ${rad.data.type.score}分`;
+  pl.bunny.group.rotation.y = Math.atan2(rad.data.x - pl.bunny.group.position.x, rad.data.z - pl.bunny.group.position.z);
+  const ui = pullUIs[pl.idx];
+  ui.wrap.classList.remove('hidden');
+  if (ui.name) ui.name.textContent = `${rad.data.type.name} · ${rad.data.type.score}分`;
+  const keyName = pl.idx === 0 ? '空格' : 'Enter';
   if (pullMode === 'hold') {
-    dom.pullLabel.textContent = isTouchDevice ? '按住「拔!」按钮蓄力!' : '按住 空格 蓄力拔萝卜!';
+    ui.label.textContent = isTouchDevice && pl.idx === 0 ? '按住「拔!」按钮蓄力!' : `按住 ${keyName} 蓄力拔萝卜!`;
   } else {
-    dom.pullLabel.textContent = isTouchDevice ? '狂点「拔!」按钮!' : '狂按 空格 拔萝卜!';
+    ui.label.textContent = isTouchDevice && pl.idx === 0 ? '狂点「拔!」按钮!' : `狂按 ${keyName} 拔萝卜!`;
   }
   audio.tick();
 }
 
-function endPull() {
-  PULL.active = false;
-  pullTouchHold = false;
-  if (PULL.radish && PULL.radish.data.state === 'pulling') {
-    PULL.radish.data.state = 'ripe';
-    PULL.radish.data.pullProgress = 0;
+function endPull(pl = players[0]) {
+  if (!pl) return;
+  const P = pl.pull;
+  P.active = false;
+  if (pl.idx === 0) pullTouchHold = false;
+  if (P.radish && P.radish.data.state === 'pulling') {
+    P.radish.data.state = 'ripe';
+    P.radish.data.pullProgress = 0;
   }
-  PULL.radish = null;
-  bunny.state.pulling = false;
-  dom.pullUI.classList.add('hidden');
+  P.radish = null;
+  pl.bunny.state.pulling = false;
+  pullUIs[pl.idx].wrap.classList.add('hidden');
 }
 
 // 掉在地上的赃萝卜：鼹鼠被截停后掉落，走过去拾起 = 直接拔出
@@ -364,7 +436,6 @@ function dropRadishOnGround(d, x, z) {
   drops.push({ rad, y: 1.05, vy: 0.6, bounces: 0 });
 }
 function updateDrops(dt, t) {
-  const p = bunny.group.position;
   for (let i = drops.length - 1; i >= 0; i--) {
     const it = drops[i];
     const d = it.rad.data;
@@ -377,28 +448,35 @@ function updateDrops(dt, t) {
     }
     d.plant.position.y = it.y;
     d.plant.rotation.z = it.vy !== 0 ? Math.sin(it.y * 9) * 0.12 : Math.sin(t * 3 + d.id) * 0.05;
-    if (Math.hypot(d.group.position.x - p.x, d.group.position.z - p.z) < 0.9) {
+    // 任一玩家走近即拾起
+    const picker = players.find(pl => Math.hypot(
+      d.group.position.x - pl.bunny.group.position.x,
+      d.group.position.z - pl.bunny.group.position.z) < 0.9);
+    if (picker) {
       drops.splice(i, 1);
-      succeedPull(it.rad); // 拾起作为直接拔出处理（连击/得分/回时/飞篮）
+      succeedPull(it.rad, picker); // 拾起作为直接拔出处理（连击/得分/回时/飞篮）
       spawnFloater(new THREE.Vector3(d.group.position.x, 1.8, d.group.position.z), '🥕 拾起!', 'big');
       fx.emit('star', new THREE.Vector3(d.group.position.x, 1.0, d.group.position.z), 6, { speed: 1.6, up: 2.0, size: 0.3, gravity: 3 });
     }
   }
 }
 
-function succeedPull(rad = PULL.radish) {
+function succeedPull(rad, pl = players[0]) {
   const type = rad.data.type;
-  endPull();
+  endPull(pl);
 
-  // 连击
-  GAME.combo += 1;
-  GAME.comboTimer = 5;
-  GAME.maxCombo = Math.max(GAME.maxCombo, GAME.combo);
-  const comboMult = 1 + Math.min(GAME.combo - 1, 4) * 0.5; // 最高 x3
+  // 连击（按玩家独立计）
+  pl.combo += 1;
+  pl.comboTimer = 5;
+  pl.maxCombo = Math.max(pl.maxCombo, pl.combo);
+  GAME.maxCombo = Math.max(GAME.maxCombo, pl.combo);
+  const comboMult = 1 + Math.min(pl.combo - 1, 4) * 0.5; // 最高 x3
   const fertMult = GAME.fertTimer > 0 ? 2 : 1;
   const gained = Math.round(type.score * comboMult * fertMult);
 
-  GAME.score += gained;
+  pl.pulls += 1;
+  if (pMode === 'vs') pl.score += gained; // 对战各算各的
+  else { GAME.score += gained; pl.score += gained; }
   GAME.radishCount += 1;
 
   // 动画 & 音效
@@ -406,14 +484,14 @@ function succeedPull(rad = PULL.radish) {
   rad.data.state = 'pulled';
   rad.data.regrowTimer = 2.5 + Math.random() * 2;
   audio.pop();
-  if (GAME.combo >= 2) audio.combo(GAME.combo);
+  if (pl.combo >= 2) audio.combo(pl.combo);
 
   const label = fertMult > 1 ? `+${gained} ✨x2` : `+${gained}`;
   const wp = rad.data.plant.getWorldPosition(new THREE.Vector3()); // 掉落在地的萝卜飘字跟随实际位置
   const by = wp.y;
-  spawnFloater(wp.setY(by + 1.5), label, GAME.combo >= 3 ? 'big' : '');
-  if (GAME.combo >= 2) {
-    spawnFloater(wp.setY(by + 2.3), `连击 x${GAME.combo}!`, 'big');
+  spawnFloater(wp.setY(by + 1.5), label, pl.combo >= 3 ? 'big' : '');
+  if (pl.combo >= 2) {
+    spawnFloater(wp.setY(by + 2.3), `连击 x${pl.combo}!`, 'big');
   }
   // 拔萝卜回时间（橡皮筋）：越残越容易续，残局最高 ×2.5
   const timeBonus = pullTimeBonus(rad.data.type);
@@ -426,7 +504,7 @@ function succeedPull(rad = PULL.radish) {
   fx.emit('star', new THREE.Vector3(rad.data.x, 1.5, rad.data.z), 6, { speed: 1.6, up: 2.0, size: 0.3, gravity: 3, life: 0.7 });
   hitstop = 0.06;
   fovT = 0.18;
-  if (GAME.combo >= 3) bunnySpin = 0.55;
+  if (pl.combo >= 3) pl.spin = 0.55;
   updateHud();
 }
 
@@ -444,27 +522,26 @@ function rescueClock() {
   audio.tick();
 }
 
-function failPull() {
-  const rad = PULL.radish;
-  endPull();
+function failPull(pl = players[0]) {
+  const rad = pl.pull.radish;
+  endPull(pl);
   if (rad) {
     rad.data.state = 'ripe';
     rad.data.growth = 1;
     rad.data.mark.visible = true;
   }
-  GAME.combo = 0;
-  GAME.comboTimer = 0;
+  pl.combo = 0;
+  pl.comboTimer = 0;
   audio.fail();
   shake(0.1, 0.25);
-  fx.emit('puff', new THREE.Vector3(bunny.group.position.x, 0.8, bunny.group.position.z), 5, { speed: 1.2, up: 1.4, size: 0.3, gravity: 1.5 });
-  spawnFloater(new THREE.Vector3(bunny.group.position.x, 2, bunny.group.position.z), '哎呀，拔断了…', 'bad');
+  fx.emit('puff', new THREE.Vector3(pl.bunny.group.position.x, 0.8, pl.bunny.group.position.z), 5, { speed: 1.2, up: 1.4, size: 0.3, gravity: 1.5 });
+  spawnFloater(new THREE.Vector3(pl.bunny.group.position.x, 2, pl.bunny.group.position.z), '哎呀，拔断了…', 'bad');
   updateHud();
 }
 
 // ================= 软碰撞（防穿模） =================
 // 兔子与萝卜土堆、篮筐之间做圆形推出，避免身体穿过物体
-function resolveCollisions() {
-  const p = bunny.group.position;
+function resolveCollisions(p) {
   for (const rad of radishes) {
     const rr = (0.45 + rad.data.growth * 0.3) * rad.data.type.scale;
     const dx = p.x - rad.data.x, dz = p.z - rad.data.z;
@@ -504,9 +581,19 @@ function spawnFloater(worldPos, text, cls = '') {
 // ================= 鼹鼠事件 =================
 function handleMoleEvent(kind, carryData, mole) {
   if (kind === 'stolen') {
-    GAME.score = Math.max(0, GAME.score - DIFF.stealPenalty);
-    GAME.combo = 0;
-    GAME.comboTimer = 0;
+    if (pMode === 'vs' && players.length > 1) {
+      // 对战：扣分归最近事发地的玩家
+      const mp = mole.mesh.position;
+      const pl = players.reduce((a, b) =>
+        (Math.hypot(a.bunny.group.position.x - mp.x, a.bunny.group.position.z - mp.z) <=
+         Math.hypot(b.bunny.group.position.x - mp.x, b.bunny.group.position.z - mp.z)) ? a : b);
+      pl.score = Math.max(0, pl.score - DIFF.stealPenalty);
+      pl.combo = 0;
+      pl.comboTimer = 0;
+    } else {
+      GAME.score = Math.max(0, GAME.score - DIFF.stealPenalty);
+      for (const p of players) { p.combo = 0; p.comboTimer = 0; }
+    }
     audio.steal();
     spawnFloater(new THREE.Vector3(carryData.x, 1.5, carryData.z), `-${DIFF.stealPenalty} 被鼹鼠偷走了!`, 'bad');
     // 萝卜被鼹鼠顶在头上带走（mole.js 负责顶载视觉）；逃掉则 escaped 事件让田里重长
@@ -527,20 +614,22 @@ function handleMoleEvent(kind, carryData, mole) {
 }
 
 function checkMoleCollision() {
-  const p = bunny.group.position;
-  for (const m of moles.moles) {
-    if (m.state === 'scared') continue;
-    if (m.state === 'fleeing' && !m.carry) continue; // 空手逃跑的不追
-    const d = Math.hypot(m.mesh.position.x - p.x, m.mesh.position.z - p.z);
-    if (d < 1.1) {
-      const wasFleeing = m.state === 'fleeing';
-      if (moles.scareMole(m)) {
-        if (wasFleeing) {
-          m.recover = true; // 带赃逃跑被截 → 0.7s 后 recovered 双倍奖励
-        } else if (!m.carry) {
-          GAME.score += 5;
-          spawnFloater(new THREE.Vector3(p.x, 2.2, p.z), '+5 哼!, 不许偷萝卜', '');
-          updateHud();
+  for (const pl of players) {
+    const p = pl.bunny.group.position;
+    for (const m of moles.moles) {
+      if (m.state === 'scared') continue;
+      if (m.state === 'fleeing' && !m.carry) continue; // 空手逃跑的不追
+      const d = Math.hypot(m.mesh.position.x - p.x, m.mesh.position.z - p.z);
+      if (d < 1.1) {
+        const wasFleeing = m.state === 'fleeing';
+        if (moles.scareMole(m)) {
+          if (wasFleeing) {
+            m.recover = true; // 带赃逃跑被截 → 0.7s 后 recovered 双倍奖励
+          } else if (!m.carry) {
+            if (pMode === 'vs') pl.score += 5; else GAME.score += 5;
+            spawnFloater(new THREE.Vector3(p.x, 2.2, p.z), '+5 哼!, 不许偷萝卜', '');
+            updateHud();
+          }
         }
       }
     }
@@ -578,11 +667,24 @@ function handlePickup(kind, p) {
 
 // ================= HUD =================
 function updateHud() {
-  dom.score.textContent = GAME.score;
+  const vs = pMode === 'vs' && players.length > 1;
+  if (vs) {
+    dom.score.textContent = players[0].score;
+    dom.score2.textContent = players[1].score;
+    dom.score2Wrap.hidden = false;
+    dom.pdot1.hidden = false;
+    dom.pdot2.hidden = false;
+    dom.pdot1.style.background = `#${players[0].tint.toString(16).padStart(6, '0')}`;
+    dom.pdot2.style.background = `#${players[1].tint.toString(16).padStart(6, '0')}`;
+  } else {
+    dom.score.textContent = GAME.score;
+    dom.score2Wrap.hidden = true;
+  }
   dom.best.textContent = Math.max(GAME.best, GAME.score);
-  if (GAME.combo >= 2) {
+  const combo = players.reduce((m, p) => Math.max(m, p.combo), 0);
+  if (combo >= 2) {
     dom.combo.classList.remove('hidden');
-    dom.comboN.textContent = GAME.combo;
+    dom.comboN.textContent = combo;
   } else {
     dom.combo.classList.add('hidden');
   }
@@ -603,8 +705,6 @@ function startGame() {
   GAME.score = 0;
   GAME.timeLeft = DIFF.time;
   GAME.radishCount = 0;
-  GAME.combo = 0;
-  GAME.comboTimer = 0;
   GAME.maxCombo = 0;
   GAME.fertTimer = 0;
   GAME.lastTickSec = -1;
@@ -613,15 +713,20 @@ function startGame() {
   TUNING.growMult = DIFF.growMult;
   moles.setMax(DIFF.maxMoles);
   moles.setPullTimeMult(DIFF.pullTimeMult);
-  bunny.group.position.set(0, 0, 7);
-  bunny.state.stunned = 0;
-  endPull();
+  resetPlayers();
+  const spots = players.length > 1 ? [[-2.5, 7], [2.5, 7]] : [[0, 7]];
+  players.forEach((pl, i) => {
+    pl.bunny.group.position.set(spots[i][0], 0, spots[i][1]);
+    pl.bunny.state.stunned = 0;
+    pl.spin = 0;
+    pl.moving = false;
+  });
   moles.clear();
   pickups.clear();
   drops.length = 0;
   fx.clear();
   resetCork();
-  hitstop = 0; shakeTime = 0; fovT = 0; bunnySpin = 0;
+  hitstop = 0; shakeTime = 0; fovT = 0;
   regrowQueue.length = 0;
   flyAnimations.length = 0;
   for (const rad of radishes) rad.reset();
@@ -640,18 +745,19 @@ function startGame() {
 
 function gameOver() {
   GAME.state = 'over';
-  endPull();
+  for (const pl of players) endPull(pl);
   audio.gameover();
   audio.stopBgm();
-  const isBest = GAME.score > GAME.best;
+  const isBest = pMode === '1' && GAME.score > GAME.best;
   if (isBest) {
     GAME.best = GAME.score;
     localStorage.setItem('bunnyRadishBest', String(GAME.best));
   }
   dom.overCount.textContent = GAME.radishCount;
   dom.overCombo.textContent = GAME.maxCombo;
+  const vs = pMode === 'vs' && players.length > 1;
   // 分数滚动 count-up
-  const target = GAME.score;
+  const target = vs ? Math.max(players[0].score, players[1].score) : GAME.score;
   const t0 = performance.now();
   const countUp = (now) => {
     const k = Math.min(1, (now - t0) / 800);
@@ -661,9 +767,9 @@ function gameOver() {
   requestAnimationFrame(countUp);
   // 三星评级逐个点亮
   let stars = 0;
-  if (GAME.score >= DIFF.ranks[1]) stars = 3;
-  else if (GAME.score >= DIFF.ranks[2]) stars = 2;
-  else if (GAME.score >= DIFF.ranks[3]) stars = 1;
+  if (target >= DIFF.ranks[1]) stars = 3;
+  else if (target >= DIFF.ranks[2]) stars = 2;
+  else if (target >= DIFF.ranks[3]) stars = 1;
   document.querySelectorAll('#over-stars span').forEach((el, i) => {
     el.classList.remove('lit');
     if (i < stars) setTimeout(() => { el.classList.add('lit'); audio.tick(); }, 350 + i * 260);
@@ -674,7 +780,12 @@ function gameOver() {
     [r400, '👑 传说兔神!'], [r250, '🌟 拔萝卜大师!'], [r150, '🥇 菜园小能手!'],
     [r80, '🥈 努力的小白兔!'], [0, '🥉 再接再厉，胡萝卜在等你!'],
   ];
-  dom.overRank.textContent = ranks.find(([min]) => GAME.score >= min)[1];
+  if (vs) {
+    dom.overRank.textContent = players[0].score === players[1].score
+      ? '🤝 平局!' : `🏆 P${players[0].score > players[1].score ? 1 : 2} 获胜!`;
+  } else {
+    dom.overRank.textContent = ranks.find(([min]) => target >= min)[1];
+  }
   dom.hud.classList.add('hidden');
   dom.touch.classList.add('hidden');
   dom.screenOver.classList.remove('hidden');
@@ -695,7 +806,7 @@ function togglePause() {
 function backToMenu() {
   GAME.state = 'menu';
   audio.stopBgm();
-  endPull();
+  for (const pl of players) endPull(pl);
   moles.clear();
   pickups.clear();
   dom.screenPause.classList.add('hidden');
@@ -757,14 +868,17 @@ const STYLE_DESCS = {
   scarf: '红围巾小冒险家，风雪无阻',
 };
 function refreshStyleUI() {
-  document.querySelectorAll('.style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle));
+  document.querySelectorAll('#style-row .style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle));
+  document.querySelectorAll('#style-row2 .style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle2));
+  document.querySelectorAll('#tint-row .tint-btn').forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[0]));
+  document.querySelectorAll('#tint-row2 .tint-btn').forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[1]));
   $('style-desc').textContent = STYLE_DESCS[bunnyStyle] || '';
 }
-document.querySelectorAll('.style-btn').forEach(btn => {
+document.querySelectorAll('#style-row .style-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     bunnyStyle = btn.dataset.style;
     localStorage.setItem('bunnyRadishStyle', bunnyStyle);
-    bunny.setStyle(bunnyStyle);
+    bunnyPool[0].setStyle(bunnyStyle);
     refreshStyleUI();
     stylePreviewT = 2.2; // 推近看清新形象
     document.body.classList.add('style-preview'); // 卡片左移让出画面
@@ -774,7 +888,52 @@ document.querySelectorAll('.style-btn').forEach(btn => {
     audio.tick();
   });
 });
+document.querySelectorAll('#style-row2 .style-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    bunnyStyle2 = btn.dataset.style;
+    localStorage.setItem('bunnyRadishStyle2', bunnyStyle2);
+    bunnyPool[1].setStyle(bunnyStyle2);
+    refreshStyleUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+// 配色区分（2P）：菜单里点色点即时预览
+for (const [rowId, idx] of [['tint-row', 0], ['tint-row2', 1]]) {
+  document.querySelectorAll(`#${rowId} .tint-btn`).forEach(btn => {
+    btn.addEventListener('click', () => {
+      tintIdx[idx] = +btn.dataset.tint;
+      bunnyPool[idx].setTint(TINT_COLORS[tintIdx[idx]]);
+      for (const pl of players) if (pl.idx === idx) pl.tint = TINT_COLORS[tintIdx[idx]];
+      refreshStyleUI();
+      audio.ensure();
+      audio.tick();
+    });
+  });
+}
+// 玩家模式：单人 / 双人协作 / 双人对战
+const P_DESCS = {
+  '1': '单人经典节奏，WASD 或方向键 + 空格',
+  coop: '两只兔同片田，共享总分分工协作（拔萝卜/塞洞/捡道具）',
+  vs: '两只兔各算各的分，时间结束比总分定胜负',
+};
+function refreshPUI() {
+  document.querySelectorAll('.p-btn').forEach(b => b.classList.toggle('active', b.dataset.p === pMode));
+  $('p-desc').textContent = P_DESCS[pMode];
+  $('p2-box').hidden = pMode === '1';
+}
+document.querySelectorAll('.p-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    pMode = btn.dataset.p;
+    localStorage.setItem('bunnyRadishPMode', pMode);
+    resetPlayers(); // 菜单待机同步预览 P2
+    refreshPUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
 refreshStyleUI();
+refreshPUI();
 
 // 按钮
 $('btn-start').addEventListener('click', startGame);
@@ -851,8 +1010,6 @@ const camOffset = new THREE.Vector3(0, 13.5, 10.5);
 const camOffsetPull = new THREE.Vector3(0, 9.5, 7.5);
 const camTarget = new THREE.Vector3();
 const camLook = new THREE.Vector3();
-const moveDir = new THREE.Vector3();
-
 function updatePlaying(dt) {
   // --- 倒计时 ---
   GAME.timeLeft -= dt;
@@ -875,82 +1032,85 @@ function updatePlaying(dt) {
   }
 
   // --- 连击窗口 ---
-  if (GAME.comboTimer > 0) {
-    GAME.comboTimer -= dt;
-    if (GAME.comboTimer <= 0 && GAME.combo > 0) {
-      GAME.combo = 0;
-      updateHud();
+  for (const pl of players) {
+    if (pl.comboTimer > 0) {
+      pl.comboTimer -= dt;
+      if (pl.comboTimer <= 0 && pl.combo > 0) {
+        pl.combo = 0;
+        updateHud();
+      }
     }
   }
 
-  // --- 移动 ---
-  moveDir.set(0, 0, 0);
-  if (keys['KeyW'] || keys['ArrowUp']) moveDir.z -= 1;
-  if (keys['KeyS'] || keys['ArrowDown']) moveDir.z += 1;
-  if (keys['KeyA'] || keys['ArrowLeft']) moveDir.x -= 1;
-  if (keys['KeyD'] || keys['ArrowRight']) moveDir.x += 1;
-  if (joy.active && (Math.abs(joy.dx) > 0.15 || Math.abs(joy.dy) > 0.15)) {
-    moveDir.x += joy.dx;
-    moveDir.z += joy.dy;
-  }
-  // 拔萝卜过程中按任意移动键 → 取消拔萝卜（萝卜保持成熟可再拔），立即恢复移动
-  if (PULL.active && moveDir.lengthSq() > 0.01) endPull();
-  const moving = moveDir.lengthSq() > 0.01;
-  if (moving) {
-    moveDir.normalize();
-    const speed = 6.5;
-    bunny.group.position.x = THREE.MathUtils.clamp(bunny.group.position.x + moveDir.x * speed * dt, FIELD.minX, FIELD.maxX);
-    bunny.group.position.z = THREE.MathUtils.clamp(bunny.group.position.z + moveDir.z * speed * dt, FIELD.minZ, FIELD.maxZ);
-    if (bunnySpin > 0) bunny.group.rotation.y += dt * 16; // 高连击旋转跳
-    else bunny.faceDirection(moveDir.x, moveDir.z);
-    if (Math.random() < dt * 3) audio.hop();
-    // 落地尘土
-    dustTimer -= dt;
-    if (dustTimer <= 0) {
-      dustTimer = 0.22;
-      fx.emit('puff', new THREE.Vector3(bunny.group.position.x, 0.12, bunny.group.position.z), 2,
-        { speed: 0.7, up: 0.9, size: 0.2, gravity: 2.5, life: 0.35 });
+  // --- 移动 & 拔萝卜（按玩家独立结算） ---
+  for (const pl of players) {
+    const b = pl.bunny;
+    const md = readMoveDir(pl);
+    // 拔萝卜过程中按任意移动键 → 取消拔萝卜（萝卜保持成熟可再拔），立即恢复移动
+    if (pl.pull.active && (md.x !== 0 || md.z !== 0)) endPull(pl);
+    const moving = md.x !== 0 || md.z !== 0;
+    pl.moving = moving;
+    if (moving) {
+      const len = Math.hypot(md.x, md.z);
+      const dx = md.x / len, dz = md.z / len;
+      const speed = 6.5;
+      b.group.position.x = THREE.MathUtils.clamp(b.group.position.x + dx * speed * dt, FIELD.minX, FIELD.maxX);
+      b.group.position.z = THREE.MathUtils.clamp(b.group.position.z + dz * speed * dt, FIELD.minZ, FIELD.maxZ);
+      if (pl.spin > 0) b.group.rotation.y += dt * 16; // 高连击旋转跳
+      else b.faceDirection(dx, dz);
+      if (Math.random() < dt * 3) audio.hop();
+      // 落地尘土
+      dustTimer -= dt;
+      if (dustTimer <= 0) {
+        dustTimer = 0.22;
+        fx.emit('puff', new THREE.Vector3(b.group.position.x, 0.12, b.group.position.z), 2,
+          { speed: 0.7, up: 0.9, size: 0.2, gravity: 2.5, life: 0.35 });
+      }
     }
-  }
-  if (bunnySpin > 0) bunnySpin -= dt;
-  resolveCollisions();
+    if (pl.spin > 0) pl.spin -= dt;
+    resolveCollisions(b.group.position);
 
-  // --- 拔萝卜 ---
-  if (PULL.active) {
-    PULL.timeLeft -= dt;
-    if (pullMode === 'hold') {
-      // 长按蓄力：按住以均速上涨，松手缓慢回落
-      const held = !!keys['Space'] || pullTouchHold;
-      if (held) {
-        PULL.progress += dt / PULL.holdTime;
-        holdSoundTimer -= dt;
-        if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.11; }
+    // --- 拔萝卜 ---
+    const P = pl.pull;
+    if (P.active) {
+      P.timeLeft -= dt;
+      if (pullMode === 'hold') {
+        // 长按蓄力：按住以均速上涨，松手缓慢回落
+        const held = pl.idx === 0
+          ? (!!keys.Space || pullTouchHold)
+          : !!(keys.Enter || keys.NumpadEnter);
+        if (held) {
+          P.progress += dt / P.holdTime;
+          holdSoundTimer -= dt;
+          if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.11; }
+        } else {
+          P.progress = Math.max(0, P.progress - dt * 0.35);
+        }
       } else {
-        PULL.progress = Math.max(0, PULL.progress - dt * 0.35);
+        // 连点模式：基础均速自动上涨 + 连按加速（3 次/秒起加，12 次/秒封顶 2 倍）
+        const now = performance.now();
+        while (pl.pressTimes.length && now - pl.pressTimes[0] > 1000) pl.pressTimes.shift();
+        const boost = Math.min(1, Math.max(0, (pl.pressTimes.length - 3) / 9));
+        P.progress += (dt / P.holdTime) * (1 + boost);
+        if (boost > 0) {
+          holdSoundTimer -= dt;
+          if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.15; }
+        }
       }
-    } else {
-      // 连点模式：基础均速自动上涨 + 连按加速（3 次/秒起加，12 次/秒封顶 2 倍）
-      const now = performance.now();
-      while (pressTimes.length && now - pressTimes[0] > 1000) pressTimes.shift();
-      const boost = Math.min(1, Math.max(0, (pressTimes.length - 3) / 9));
-      PULL.progress += (dt / PULL.holdTime) * (1 + boost);
-      if (boost > 0) {
-        holdSoundTimer -= dt;
-        if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.15; }
-      }
-    }
-    if (PULL.active && PULL.progress >= 1) succeedPull();
-    // succeedPull 可能已在本帧结束拔取，需重新检查
-    if (PULL.active) {
-      PULL.radish.data.pullProgress = PULL.progress;
-      dom.pullBar.style.width = `${Math.min(100, PULL.progress * 100)}%`;
-      dom.pullBar.classList.toggle('hot', PULL.progress > 0.65);
-      // 玩家走远则取消
-      const d = Math.hypot(PULL.radish.data.x - bunny.group.position.x, PULL.radish.data.z - bunny.group.position.z);
-      if (d > 2.6) {
-        failPull();
-      } else if (PULL.timeLeft <= 0) {
-        failPull();
+      if (P.active && P.progress >= 1) succeedPull(P.radish, pl);
+      // succeedPull 可能已在本帧结束拔取，需重新检查
+      if (P.active) {
+        P.radish.data.pullProgress = P.progress;
+        const ui = pullUIs[pl.idx];
+        ui.bar.style.width = `${Math.min(100, P.progress * 100)}%`;
+        ui.bar.classList.toggle('hot', P.progress > 0.65);
+        // 玩家走远则取消
+        const d = Math.hypot(P.radish.data.x - b.group.position.x, P.radish.data.z - b.group.position.z);
+        if (d > 2.6) {
+          failPull(pl);
+        } else if (P.timeLeft <= 0) {
+          failPull(pl);
+        }
       }
     }
   }
@@ -999,7 +1159,7 @@ function updatePlaying(dt) {
   if (moleTimer <= 0) {
     const ripeCount = radishes.filter(r => r.data.state === 'ripe').length;
     if (ripeCount >= 2) {
-      const m = moles.spawnMole(radishes, bunny.group.position);
+      const m = moles.spawnMole(radishes, playerMid());
       if (m) audio.mole();
     }
     moleTimer = DIFF.moleGap[0] + Math.random() * (DIFF.moleGap[1] - DIFF.moleGap[0]);
@@ -1011,24 +1171,25 @@ function updatePlaying(dt) {
     if (diffKey !== 'easy') {
       const ripeN = radishes.filter(r => r.data.state === 'ripe').length;
       if (ripeN >= 3) {
-        const a = moles.spawnMole(radishes, bunny.group.position);
-        const b = moles.spawnMole(radishes, bunny.group.position);
+        const mid = playerMid();
+        const a = moles.spawnMole(radishes, mid);
+        const b = moles.spawnMole(radishes, mid);
         if (a || b) {
-          spawnFloater(new THREE.Vector3(bunny.group.position.x, 2.6, bunny.group.position.z), '⚠ 鼠袭!', 'bad');
+          spawnFloater(new THREE.Vector3(mid.x, 2.6, mid.z), '⚠ 鼠袭!', 'bad');
           audio.mole();
         }
       }
     }
   }
-  moles.update(dt, elapsed, radishes, handleMoleEvent, camera, bunny.group.position);
+  moles.update(dt, elapsed, radishes, handleMoleEvent, camera, playerMid());
   checkMoleCollision();
   minimap.update({
     radishes, moles: moles.moles, burrows: moles.burrows,
-    plugged: i => moles.isPlugged(i), player: bunny.group.position, t: elapsed,
+    plugged: i => moles.isPlugged(i), players, t: elapsed,
   });
 
   // --- 道具 ---
-  pickups.checkCollision(bunny.group.position);
+  for (const pl of players) pickups.checkCollision(pl.bunny.group.position);
   pickups.update(dt, elapsed, handlePickup);
 
   // --- 塞子 ---
@@ -1052,9 +1213,10 @@ function animate() {
   }
 
   // 兔子动画（菜单里也待机跳动）
-  const moving = GAME.state === 'playing' && (keys['KeyW'] || keys['KeyA'] || keys['KeyS'] || keys['KeyD'] ||
-    keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight'] || (joy.active && (Math.abs(joy.dx) > 0.15 || Math.abs(joy.dy) > 0.15)));
-  bunny.animate(GAME.state === 'paused' ? 0 : effDt, moving && !PULL.active, 1);
+  for (const pl of players) {
+    pl.bunny.animate(GAME.state === 'paused' ? 0 : effDt,
+      GAME.state === 'playing' && pl.moving && !pl.pull.active, 1);
+  }
 
   // --- 相机 ---
   const bp = bunny.group.position;
@@ -1078,10 +1240,19 @@ function animate() {
   } else if (window.__FREEZE_CAM__) {
     // 测试/截图模式：相机由外部控制
   } else {
-    const off = PULL.active ? camOffsetPull : camOffset;
-    camTarget.set(bp.x + off.x, off.y, bp.z + off.z);
+    // 跟随玩家中点；两人拉得越开相机越远，保证都在画面里
+    const mid = playerMid();
+    let spread = 0;
+    for (const pl of players) {
+      spread = Math.max(spread, Math.hypot(
+        pl.bunny.group.position.x - mid.x, pl.bunny.group.position.z - mid.z));
+    }
+    const anyPull = players.some(pl => pl.pull.active);
+    const k = 1 + Math.min(0.45, spread * 0.07);
+    const off = anyPull ? camOffsetPull : camOffset;
+    camTarget.set(mid.x + off.x * k, off.y * (1 + (k - 1) * 0.5), mid.z + off.z * k);
     camera.position.lerp(camTarget, 1 - Math.pow(0.001, dt));
-    camLook.lerp(new THREE.Vector3(bp.x, 1, bp.z), 1 - Math.pow(0.0001, dt));
+    camLook.lerp(new THREE.Vector3(mid.x, 1, mid.z), 1 - Math.pow(0.0001, dt));
     camera.lookAt(camLook);
   }
 
@@ -1112,7 +1283,10 @@ setTimeHud();
 animate();
 
 // 调试钩子（自动化测试用）
-window.__GAME__ = { GAME, PULL, radishes, moles, pickups, bunny, startGame, gameOver, camera, scene, THREE, fx,
+window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx,
+  get PULL() { return players[0].pull; },
+  setPMode: m => { pMode = m; resetPlayers(); refreshPUI(); },
+  backToMenu,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
   setBunnyStyle: k => { if (BUNNY_STYLES[k]) { bunnyStyle = k; bunny.setStyle(k); refreshStyleUI(); } },
   getBunnyStyle: () => bunnyStyle,

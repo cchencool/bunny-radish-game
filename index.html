@@ -14,7 +14,8 @@
     <!-- HUD -->
     <div id="hud" class="hidden">
       <div class="hud-panel hud-left">
-        <div class="hud-row"><span class="hud-icon">🥕</span><span id="hud-score">0</span></div>
+        <div class="hud-row"><span class="p-dot" id="pdot1" hidden></span><span class="hud-icon">🥕</span><span id="hud-score">0</span></div>
+        <div class="hud-row" id="hud-score2-wrap" hidden><span class="p-dot" id="pdot2" hidden></span><span class="hud-icon">🥕</span><span id="hud-score2">0</span></div>
         <div class="hud-row small"><span class="hud-icon">🏆</span><span id="hud-best">0</span></div>
       </div>
       <canvas id="minimap" width="150" height="116"></canvas>
@@ -35,6 +36,10 @@
       <div id="pull-label">狂按 空格 / 点击按钮 拔萝卜!</div>
       <div id="pull-bar-wrap"><div id="pull-bar"></div></div>
       <div id="pull-name"></div>
+    </div>
+    <div id="pull-ui2" class="hidden">
+      <div id="pull-label2">P2 狂按 Enter 拔萝卜!</div>
+      <div id="pull-bar-wrap2"><div id="pull-bar2"></div></div>
     </div>
 
     <!-- 飘字层 -->
@@ -62,10 +67,18 @@
           <p>🥕 菜园里还混种了 <b>胡萝卜</b> 和 <b>卷心菜</b>，分值更高</p>
           <p>🪵 捡<b>塞子</b>去塞鼹鼠洞，洞就出不来鼹鼠（至少留 2 个洞，塞多了鼹鼠会推出来）</p>
           <p>💧 收集 <b>水滴</b> 让全场成熟，⭐ <b>化肥</b> 翻倍，⏰ <b>时钟</b> +8秒；拔萝卜也回时间，手速快就能一直玩下去!</p>
+          <p>👥 <b>双人模式</b>：P1 = WASD + 空格，P2 = 方向键 + Enter；协作共享分数，对战各算各的比总分</p>
           <p>⏱️ 限时挑战，看你能拔多少！</p>
         </div>
         </div>
         <div class="col-right">
+        <div class="diff-label">玩家模式</div>
+        <div class="diff-row" id="p-row">
+          <button class="p-btn" data-p="1">👤 单人</button>
+          <button class="p-btn" data-p="coop">👥 双人协作</button>
+          <button class="p-btn" data-p="vs">⚔️ 双人对战</button>
+        </div>
+        <p class="diff-desc" id="p-desc"></p>
         <div class="diff-label">拔萝卜方式</div>
         <div class="diff-row" id="mode-row">
           <button class="mode-btn" data-mode="mash">⚡ 快速连点</button>
@@ -81,6 +94,30 @@
           <button class="style-btn" data-style="scarf">🧣 围巾</button>
         </div>
         <p class="diff-desc" id="style-desc"></p>
+        <div id="p2-box" hidden>
+          <div class="diff-label">P2 小兔形象</div>
+          <div class="diff-row" id="style-row2">
+            <button class="style-btn" data-style="classic">🐰 经典</button>
+            <button class="style-btn" data-style="chibi">🍡 Q版</button>
+            <button class="style-btn" data-style="overall">🩳 背带裤</button>
+            <button class="style-btn" data-style="ribbon">🎀 蝴蝶结</button>
+            <button class="style-btn" data-style="scarf">🧣 围巾</button>
+          </div>
+          <div class="diff-label">P1 配色</div>
+          <div class="diff-row tint-row" id="tint-row">
+            <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+            <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+            <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+            <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+          </div>
+          <div class="diff-label">P2 配色</div>
+          <div class="diff-row tint-row" id="tint-row2">
+            <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+            <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+            <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+            <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+          </div>
+        </div>
         <div class="diff-label">选择难度</div>
         <div class="diff-row" id="diff-row">
           <button class="diff-btn" data-diff="easy">🌱 简单</button>
