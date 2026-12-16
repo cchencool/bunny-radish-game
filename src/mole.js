@@ -225,7 +225,7 @@ export function createMoleManager(scene) {
   }
 
   // radishes: 场上萝卜数组（含 data）; camera 用于偷取进度条朝向; playerPos 用于目标加权与出洞偏向
-  function update(dt, t, radishes, onEvent, camera, playerPos) {
+  function update(dt, t, radishes, onEvent, camera, playerPos, shieldFn) {
     const pp = playerPos || { x: 0, z: 0 };
     for (let i = moles.length - 1; i >= 0; i--) {
       const m = moles[i];
@@ -284,6 +284,14 @@ export function createMoleManager(scene) {
         }
       } else if (m.state === 'stealing') {
         // 原地拔萝卜：时长与兔子拔取一致，期间玩家可碰触吓跑它
+        // 保护伞生效中：鼹鼠偷不动，慌忙空手逃
+        if (shieldFn && shieldFn()) {
+          m.state = 'scared'; m.t = 0;
+          m.mesh.rotation.z = 0;
+          removeBar(m);
+          m.target = null;
+          continue;
+        }
         m.mesh.rotation.z = Math.sin(m.t * 26) * 0.14;
         m.mesh.position.y = Math.abs(Math.sin(m.t * 13)) * 0.08;
         // 进度条：面向相机，随拔取进度填充

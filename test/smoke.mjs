@@ -550,6 +550,54 @@ try {
   if (tint !== 0xe8c9a0) throw new Error(`P2 配色未生效: ${tint}`);
   console.log('   ✓ 2P：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配色区分');
 
+  // ⑬ 装备格：空槽拾取 / 满槽拒捡 / 丢弃后再捡 / 磁铁吸附
+  await page.click('#btn-start');
+  await sleep(250);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const p = G.players[0].bunny.group.position;
+    G.spawnPickup('shovel', p.x, p.z);
+  });
+  await sleep(250);
+  let slots = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
+  if (slots[0] !== 'shovel') throw new Error(`铁锹未入格: ${JSON.stringify(slots)}`);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const p = G.players[0].bunny.group.position;
+    G.spawnPickup('shoes', p.x + 0.3, p.z);
+  });
+  await sleep(250);
+  slots = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
+  if (slots[1] !== 'shoes') throw new Error(`跳跳鞋未入格: ${JSON.stringify(slots)}`);
+  // 满槽：新道具留在地上不捡
+  const beforeN = await page.evaluate(() => window.__GAME__.pickups.list.length);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const p = G.players[0].bunny.group.position;
+    G.spawnPickup('magnet', p.x, p.z);
+  });
+  await sleep(300);
+  const afterN = await page.evaluate(() => window.__GAME__.pickups.list.length);
+  const slots2 = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
+  if (afterN !== beforeN + 1) throw new Error(`满槽时道具应留在地上: ${beforeN}->${afterN}`);
+  if (slots2.includes('magnet')) throw new Error('满槽不应捡入磁铁');
+  // 丢弃第一格（铁锹）后磁铁可捡
+  await page.keyboard.press('KeyX');
+  await sleep(300);
+  slots = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
+  if (!slots.includes('magnet')) throw new Error(`丢弃后应能捡磁铁: ${JSON.stringify(slots)}`);
+  // 磁铁吸附：半径内成熟萝卜自动拔走
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes[0];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true;
+    G.players[0].bunny.group.position.set(r.data.x + 1, 0, r.data.z);
+  });
+  await sleep(300);
+  const magnetWorked = await page.evaluate(() => window.__GAME__.radishes.some(r => r.data.state === 'pulled'));
+  if (!magnetWorked) throw new Error('磁铁应自动吸附成熟萝卜');
+  console.log('   ✓ 装备格：空槽拾取 / 满槽拒捡 / 丢弃后再捡 / 磁铁吸附');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

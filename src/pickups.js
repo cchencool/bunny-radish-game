@@ -1,8 +1,21 @@
 import * as THREE from 'three';
 
-// 道具：💧水滴（全场萝卜成熟） / ⭐化肥（8秒双倍得分） / ⏰时钟（+5秒）
+// 道具：💧水滴 / ⭐化肥 /  时钟 / 🪏铁锹 / 👟跳跳鞋 / 🧲磁铁 / ⏳沙漏 / ☂️保护伞
+// 后五种进装备格（最多 2 件），水滴/化肥/时钟/塞子为即拾即用
 // 漫画风矢量图标 sprite，一眼可辨
-const KINDS = { water: '水滴', fert: '化肥', clock: '时钟' };
+const KINDS = {
+  water: '水滴', fert: '化肥', clock: '时钟',
+  shovel: '铁锹', shoes: '跳跳鞋', magnet: '磁铁', hourglass: '沙漏', umbrella: '保护伞',
+};
+// 可装备道具（进装备格）
+export const EQUIP_KINDS = ['shovel', 'shoes', 'magnet', 'hourglass', 'umbrella'];
+export const ITEM_META = {
+  shovel: { name: '铁锹', icon: '锹', dur: 10, desc: '拔取速度 ×1.7' },
+  shoes: { name: '跳跳鞋', icon: '鞋', dur: 8, desc: '移动速度 +45%' },
+  magnet: { name: '磁铁', icon: '磁', dur: 8, desc: '吸走身边成熟萝卜' },
+  hourglass: { name: '沙漏', icon: '漏', dur: 8, desc: '鼹鼠慢动作' },
+  umbrella: { name: '保护伞', icon: '伞', dur: 8, desc: '鼹鼠偷不动萝卜' },
+};
 
 const INK = '#2b2320';
 
@@ -125,7 +138,212 @@ function drawClock(ctx, s) {
   ctx.fill();
 }
 
-const DRAW = { water: drawWater, fert: drawFert, clock: drawClock };
+function drawShovel(ctx, s) {
+  const r = s * 0.32;
+  ctx.translate(s / 2, s / 2);
+  ctx.rotate(-0.5);
+  ctx.lineJoin = 'round';
+  // 柄
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 1.25);
+  ctx.lineTo(0, r * 0.35);
+  ctx.lineWidth = s * 0.09;
+  ctx.strokeStyle = '#b0793f';
+  ctx.stroke();
+  ctx.lineWidth = s * 0.045;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 握把 T 形
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.4, -r * 1.25);
+  ctx.lineTo(r * 0.4, -r * 1.25);
+  ctx.lineWidth = s * 0.1;
+  ctx.strokeStyle = '#8f5f2e';
+  ctx.stroke();
+  ctx.lineWidth = s * 0.045;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 铲头
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.55, r * 0.3);
+  ctx.lineTo(r * 0.55, r * 0.3);
+  ctx.quadraticCurveTo(r * 0.62, r * 1.05, 0, r * 1.3);
+  ctx.quadraticCurveTo(-r * 0.62, r * 1.05, -r * 0.55, r * 0.3);
+  ctx.closePath();
+  ctx.fillStyle = '#9aa7b4';
+  ctx.fill();
+  ctx.lineWidth = s * 0.055;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 高光
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.25, r * 0.5);
+  ctx.quadraticCurveTo(-r * 0.3, r * 0.85, -r * 0.08, r * 1.05);
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = s * 0.05;
+  ctx.stroke();
+}
+
+function drawShoes(ctx, s) {
+  const r = s * 0.34;
+  ctx.translate(s / 2, s / 2 + s * 0.05);
+  ctx.lineJoin = 'round';
+  // 鞋底
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.05, r * 0.55);
+  ctx.lineTo(r * 1.05, r * 0.55);
+  ctx.lineWidth = s * 0.12;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  ctx.lineWidth = s * 0.045;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 鞋面
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.0, r * 0.5);
+  ctx.lineTo(-r * 0.95, -r * 0.35);
+  ctx.quadraticCurveTo(-r * 0.5, -r * 0.75, -r * 0.1, -r * 0.2);
+  ctx.quadraticCurveTo(r * 0.5, r * 0.15, r * 1.0, r * 0.2);
+  ctx.lineTo(r * 1.0, r * 0.5);
+  ctx.closePath();
+  ctx.fillStyle = '#ff6b6b';
+  ctx.fill();
+  ctx.lineWidth = s * 0.055;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 鞋带
+  ctx.lineWidth = s * 0.04;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.55, -r * 0.28); ctx.lineTo(-r * 0.15, -r * 0.42);
+  ctx.moveTo(-r * 0.45, 0); ctx.lineTo(-r * 0.05, -r * 0.14);
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+  // 弹跳线
+  ctx.strokeStyle = '#ffd43b';
+  ctx.lineWidth = s * 0.05;
+  for (const [x, y] of [[-r * 1.2, -r * 0.7], [r * 0.9, -r * 0.9]]) {
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + r * 0.25, y - r * 0.3);
+    ctx.stroke();
+  }
+}
+
+function drawMagnet(ctx, s) {
+  const r = s * 0.3;
+  ctx.translate(s / 2, s / 2 - s * 0.02);
+  ctx.lineCap = 'round';
+  // U 形磁体
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.85, Math.PI, 0, false);
+  ctx.lineWidth = s * 0.22;
+  ctx.strokeStyle = '#e03131';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.85, 0); ctx.lineTo(-r * 0.85, r * 0.7);
+  ctx.moveTo(r * 0.85, 0); ctx.lineTo(r * 0.85, r * 0.7);
+  ctx.stroke();
+  // 磁极脚
+  ctx.lineWidth = s * 0.22;
+  ctx.strokeStyle = '#ced4da';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.85, r * 0.45); ctx.lineTo(-r * 0.85, r * 0.8);
+  ctx.moveTo(r * 0.85, r * 0.45); ctx.lineTo(r * 0.85, r * 0.8);
+  ctx.stroke();
+  // 吸力波
+  ctx.strokeStyle = '#4dabf7';
+  ctx.lineWidth = s * 0.045;
+  for (const rr of [r * 1.25, r * 1.55]) {
+    ctx.beginPath();
+    ctx.arc(0, r * 0.5, rr, Math.PI * 0.25, Math.PI * 0.75, false);
+    ctx.stroke();
+  }
+}
+
+function drawHourglass(ctx, s) {
+  const r = s * 0.3;
+  ctx.translate(s / 2, s / 2);
+  ctx.lineJoin = 'round';
+  // 上下框
+  ctx.lineWidth = s * 0.09;
+  ctx.strokeStyle = '#8f5f2e';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.9, -r * 1.15); ctx.lineTo(r * 0.9, -r * 1.15);
+  ctx.moveTo(-r * 0.9, r * 1.15); ctx.lineTo(r * 0.9, r * 1.15);
+  ctx.stroke();
+  // 玻璃
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.7, -r * 1.0);
+  ctx.lineTo(r * 0.7, -r * 1.0);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.moveTo(-r * 0.7, r * 1.0);
+  ctx.lineTo(r * 0.7, r * 1.0);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fill();
+  ctx.lineWidth = s * 0.05;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 沙
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.45, -r * 0.75);
+  ctx.lineTo(r * 0.45, -r * 0.75);
+  ctx.lineTo(0, -r * 0.08);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd43b';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.5, r * 0.92);
+  ctx.lineTo(r * 0.5, r * 0.92);
+  ctx.lineTo(0, r * 0.3);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawUmbrella(ctx, s) {
+  const r = s * 0.34;
+  ctx.translate(s / 2, s / 2 - s * 0.04);
+  ctx.lineJoin = 'round';
+  // 伞面
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.15, r * 0.1);
+  ctx.quadraticCurveTo(0, -r * 1.35, r * 1.15, r * 0.1);
+  // 伞边波浪
+  ctx.quadraticCurveTo(r * 0.75, -r * 0.12, r * 0.38, r * 0.1);
+  ctx.quadraticCurveTo(0, -r * 0.12, -r * 0.38, r * 0.1);
+  ctx.quadraticCurveTo(-r * 0.75, -r * 0.12, -r * 1.15, r * 0.1);
+  ctx.closePath();
+  ctx.fillStyle = '#4dabf7';
+  ctx.fill();
+  ctx.lineWidth = s * 0.055;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 伞杆 + 弯把
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.55);
+  ctx.lineTo(0, r * 0.85);
+  ctx.quadraticCurveTo(0, r * 1.25, -r * 0.35, r * 1.15);
+  ctx.lineWidth = s * 0.07;
+  ctx.strokeStyle = '#8f5f2e';
+  ctx.stroke();
+  ctx.lineWidth = s * 0.04;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  // 雨滴
+  ctx.fillStyle = '#74c0fc';
+  for (const [x, y] of [[-r * 1.0, r * 0.7], [r * 1.05, r * 0.85]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, s * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+const DRAW = {
+  water: drawWater, fert: drawFert, clock: drawClock,
+  shovel: drawShovel, shoes: drawShoes, magnet: drawMagnet,
+  hourglass: drawHourglass, umbrella: drawUmbrella,
+};
 
 let _texCache = {};
 function iconTexture(kind) {
@@ -165,7 +383,8 @@ export function createPickupManager(scene) {
   let spawnTimer = 4;
 
   function spawn(forceKind, px, pz) {
-    const pool = ['water', 'water', 'fert', 'fert', 'clock', 'clock'];
+    const pool = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
+      'shovel', 'shoes', 'magnet', 'hourglass', 'umbrella'];
     const kind = forceKind || pool[Math.floor(Math.random() * pool.length)];
     const mesh = buildMesh(kind);
     const x = px !== undefined ? px : -12 + Math.random() * 24;

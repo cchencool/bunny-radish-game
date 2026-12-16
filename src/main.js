@@ -4,7 +4,7 @@ import { createBunny, BUNNY_STYLES } from './bunny.js';
 import { createRadish, TUNING } from './radish.js';
 import { createMoleManager } from './mole.js';
 import { createMinimap } from './minimap.js';
-import { createPickupManager } from './pickups.js';
+import { createPickupManager, EQUIP_KINDS, ITEM_META } from './pickups.js';
 import { createFx } from './fx.js';
 import { toonMat, addOutline } from './theme.js';
 import { audio } from './audio.js';
@@ -264,6 +264,8 @@ function makePlayer(idx) {
     pressTimes: [],
     spin: 0,
     moving: false,
+    slots: [null, null], // 装备格：最多 2 件道具
+    hintT: 0, hudT: 0,
   };
 }
 function resetPlayers() {
@@ -303,6 +305,8 @@ window.addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') onPress(0);
   if (e.code === 'Enter' || e.code === 'NumpadEnter') onPress(players.length > 1 ? 1 : 0);
+  if (e.code === 'KeyX') discardFor(0);
+  if (e.code === 'ShiftRight' || e.code === 'Numpad0') discardFor(players.length > 1 ? 1 : 0);
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -638,6 +642,29 @@ function checkMoleCollision() {
 
 // ================= 道具 =================
 function handlePickup(kind, p) {
+  // 可装备道具：有空槽才捡得到；满槽必须丢弃（提示节流 1s）
+  if (EQUIP_KINDS.includes(kind)) {
+    const pl = players.reduce((a, b) =>
+      (Math.hypot(a.bunny.group.position.x - p.x, a.bunny.group.position.z - p.z) <=
+       Math.hypot(b.bunny.group.position.x - p.x, b.bunny.group.position.z - p.z)) ? a : b);
+    const si = pl.slots.findIndex(s => !s);
+    if (si < 0) {
+      if (pl.hintT <= 0) {
+        pl.hintT = 1;
+        spawnFloater(new THREE.Vector3(pl.bunny.group.position.x, 2.2, pl.bunny.group.position.z),
+          '装备格满了! 按 X 丢弃', 'bad');
+      }
+      return;
+    }
+    pl.slots[si] = { key: kind, t: ITEM_META[kind].dur };
+    pickups.collect(p);
+    audio.powerup();
+    fx.emit('star', new THREE.Vector3(p.x, 1.2, p.z), 8, { speed: 1.6, up: 2.2, size: 0.3, gravity: 2.5 });
+    spawnFloater(new THREE.Vector3(p.x, 1.8, p.z),
+      `${ITEM_META[kind].icon} ${ITEM_META[kind].name}! ${ITEM_META[kind].desc}`, 'big');
+    updateSlotHud();
+    return;
+  }
   pickups.collect(p);
   audio.powerup();
   fx.emit('star', new THREE.Vector3(p.x, 1.2, p.z), 8, { speed: 1.6, up: 2.2, size: 0.3, gravity: 2.5 });
@@ -667,6 +694,7 @@ function handlePickup(kind, p) {
 
 // ================= HUD =================
 function updateHud() {
+  updateSlotHud();
   const vs = pMode === 'vs' && players.length > 1;
   if (vs) {
     dom.score.textContent = players[0].score;
@@ -688,6 +716,43 @@ function updateHud() {
   } else {
     dom.combo.classList.add('hidden');
   }
+}
+
+// ================= 装备格（最多 2 件，满则丢弃才能捡） =================
+const slotEls = [
+  [document.getElementById('slot-0-0'), document.getElementById('slot-0-1')],
+  [document.getElementById('slot-1-0'), document.getElementById('slot-1-1')],
+];
+function hasItem(pl, key) { return pl.slots.some(s => s && s.key === key); }
+function updateSlotHud() {
+  document.getElementById('slot-row2').hidden = players.length < 2;
+  for (const pl of players) {
+    for (let i = 0; i < 2; i++) {
+      const el = slotEls[pl.idx][i];
+      const s = pl.slots[i];
+      if (s) {
+        const meta = ITEM_META[s.key];
+        el.classList.add('filled');
+        el.innerHTML = `${meta.icon}<span class="t">${Math.ceil(s.t)}</span>`;
+      } else {
+        el.classList.remove('filled');
+        el.innerHTML = '';
+      }
+    }
+  }
+}
+// 丢弃：效果立即结束、道具消失
+function discardFor(idx) {
+  const pl = players[idx];
+  if (!pl || GAME.state !== 'playing') return;
+  const i = pl.slots.findIndex(s => s);
+  if (i < 0) return;
+  const it = pl.slots[i];
+  pl.slots[i] = null;
+  audio.fail();
+  spawnFloater(new THREE.Vector3(pl.bunny.group.position.x, 2, pl.bunny.group.position.z),
+    `丢弃了${ITEM_META[it.key].name}`, '');
+  updateSlotHud();
 }
 
 function setTimeHud() {
@@ -731,6 +796,8 @@ function startGame() {
   flyAnimations.length = 0;
   for (const rad of radishes) rad.reset();
   dom.buff.classList.add('hidden');
+  document.getElementById('slot-ui').classList.remove('hidden');
+  updateSlotHud();
   dom.screenStart.classList.add('hidden');
   dom.screenOver.classList.add('hidden');
   dom.screenPause.classList.add('hidden');
@@ -788,6 +855,7 @@ function gameOver() {
   }
   dom.hud.classList.add('hidden');
   dom.touch.classList.add('hidden');
+  document.getElementById('slot-ui').classList.add('hidden');
   dom.screenOver.classList.remove('hidden');
 }
 
@@ -813,6 +881,7 @@ function backToMenu() {
   dom.screenOver.classList.add('hidden');
   dom.hud.classList.add('hidden');
   dom.touch.classList.add('hidden');
+  document.getElementById('slot-ui').classList.add('hidden');
   dom.screenStart.classList.remove('hidden');
   dom.bestLine.textContent = GAME.best > 0 ? `历史最佳: ${GAME.best} 分` : '';
 }
@@ -1053,7 +1122,7 @@ function updatePlaying(dt) {
     if (moving) {
       const len = Math.hypot(md.x, md.z);
       const dx = md.x / len, dz = md.z / len;
-      const speed = 6.5;
+      const speed = 6.5 * (hasItem(pl, 'shoes') ? 1.45 : 1); // 跳跳鞋
       b.group.position.x = THREE.MathUtils.clamp(b.group.position.x + dx * speed * dt, FIELD.minX, FIELD.maxX);
       b.group.position.z = THREE.MathUtils.clamp(b.group.position.z + dz * speed * dt, FIELD.minZ, FIELD.maxZ);
       if (pl.spin > 0) b.group.rotation.y += dt * 16; // 高连击旋转跳
@@ -1069,6 +1138,21 @@ function updatePlaying(dt) {
     }
     if (pl.spin > 0) pl.spin -= dt;
     resolveCollisions(b.group.position);
+    // 装备格倒计时（HUD 数字 0.2s 节流刷新）
+    pl.hintT -= dt;
+    pl.hudT -= dt;
+    let slotDirty = false;
+    for (let i = 0; i < 2; i++) {
+      const s = pl.slots[i];
+      if (s) {
+        s.t -= dt;
+        if (s.t <= 0) { pl.slots[i] = null; slotDirty = true; }
+      }
+    }
+    if (slotDirty || (pl.hudT <= 0 && pl.slots.some(s => s))) {
+      pl.hudT = 0.2;
+      updateSlotHud();
+    }
 
     // --- 拔萝卜 ---
     const P = pl.pull;
@@ -1079,8 +1163,9 @@ function updatePlaying(dt) {
         const held = pl.idx === 0
           ? (!!keys.Space || pullTouchHold)
           : !!(keys.Enter || keys.NumpadEnter);
+        const shovelMult = hasItem(pl, 'shovel') ? 1.7 : 1; // 铁锹
         if (held) {
-          P.progress += dt / P.holdTime;
+          P.progress += (dt / P.holdTime) * shovelMult;
           holdSoundTimer -= dt;
           if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.11; }
         } else {
@@ -1091,7 +1176,8 @@ function updatePlaying(dt) {
         const now = performance.now();
         while (pl.pressTimes.length && now - pl.pressTimes[0] > 1000) pl.pressTimes.shift();
         const boost = Math.min(1, Math.max(0, (pl.pressTimes.length - 3) / 9));
-        P.progress += (dt / P.holdTime) * (1 + boost);
+        const shovelMult = hasItem(pl, 'shovel') ? 1.7 : 1; // 铁锹
+        P.progress += (dt / P.holdTime) * (1 + boost) * shovelMult;
         if (boost > 0) {
           holdSoundTimer -= dt;
           if (holdSoundTimer <= 0) { audio.press(); holdSoundTimer = 0.15; }
@@ -1110,6 +1196,17 @@ function updatePlaying(dt) {
           failPull(pl);
         } else if (P.timeLeft <= 0) {
           failPull(pl);
+        }
+      }
+    }
+    // 磁铁：吸走身边成熟萝卜（拾起即拔出结算）
+    if (hasItem(pl, 'magnet')) {
+      for (const rad of radishes) {
+        if (rad.data.state !== 'ripe') continue;
+        const d = Math.hypot(rad.data.x - b.group.position.x, rad.data.z - b.group.position.z);
+        if (d < 2.5) {
+          succeedPull(rad, pl);
+          spawnFloater(new THREE.Vector3(rad.data.x, 1.6, rad.data.z), '🧲 吸!', '');
         }
       }
     }
@@ -1181,7 +1278,10 @@ function updatePlaying(dt) {
       }
     }
   }
-  moles.update(dt, elapsed, radishes, handleMoleEvent, camera, playerMid());
+  // 沙漏：全场鼹鼠慢动作；保护伞：鼹鼠偷不动萝卜
+  const slowMoles = players.some(pl => hasItem(pl, 'hourglass'));
+  moles.update(dt * (slowMoles ? 0.5 : 1), elapsed, radishes, handleMoleEvent, camera, playerMid(),
+    () => players.some(pl => hasItem(pl, 'umbrella')));
   checkMoleCollision();
   minimap.update({
     radishes, moles: moles.moles, burrows: moles.burrows,
@@ -1189,8 +1289,14 @@ function updatePlaying(dt) {
   });
 
   // --- 道具 ---
-  for (const pl of players) pickups.checkCollision(pl.bunny.group.position);
-  pickups.update(dt, elapsed, handlePickup);
+  // 收集判定按玩家各自做（near 标志是单布尔，多人共用会被覆盖）
+  pickups.update(dt, elapsed, null);
+  for (const pl of players) {
+    for (const p of [...pickups.list]) {
+      const d = Math.hypot(p.x - pl.bunny.group.position.x, p.z - pl.bunny.group.position.z);
+      if (d < 1.0) handlePickup(p.kind, p);
+    }
+  }
 
   // --- 塞子 ---
   updateCork(dt, elapsed);
