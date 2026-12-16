@@ -345,7 +345,57 @@ function readMoveDir(pl) {
     d.x += joy.dx;
     d.z += joy.dy;
   }
+  // 手柄（Switch Joy-Con / Pro 手柄）：左摇杆/十字键
+  const gp = readGamepad(pl);
+  d.x += gp.x;
+  d.z += gp.z;
   return d;
+}
+
+// ================= 手柄（Switch Joy-Con / Pro 手柄） =================
+// 连接顺序分配：第一个手柄 → P1，第二个 → P2（单人时第一个即可玩）
+// 移动 = 左摇杆(0/1) 或十字键(12-15)；拔 = A/B/SL/SR(0,1,4,5)；丢弃 = -/+/截屏(8,9,10)
+const GP_PULL_BTNS = [0, 1, 4, 5];
+const GP_DROP_BTNS = [8, 9, 10];
+const gpState = [{ prev: {}, pullNow: false }, { prev: {}, pullNow: false }];
+function gamepadFor(idx) {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  let k = 0;
+  for (const gp of gps) {
+    if (!gp) continue;
+    if (k === idx) return gp;
+    k++;
+  }
+  return null;
+}
+function readGamepad(pl) {
+  const out = { x: 0, z: 0 };
+  const gp = gamepadFor(pl.idx);
+  const st = gpState[pl.idx];
+  st.pullNow = false;
+  if (!gp) return out;
+  const dz = 0.25;
+  const ax = gp.axes[0] || 0, az = gp.axes[1] || 0;
+  if (Math.abs(ax) > dz) out.x += ax;
+  if (Math.abs(az) > dz) out.z += az;
+  const b = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
+  if (b(14)) out.x -= 1;
+  if (b(15)) out.x += 1;
+  if (b(12)) out.z -= 1;
+  if (b(13)) out.z += 1;
+  // 拔取：边沿触发 onPress（连点模式逐次计），hold 模式另查按住状态
+  st.pullNow = GP_PULL_BTNS.some(b);
+  for (const i of GP_PULL_BTNS) {
+    const now = b(i);
+    if (now && !st.prev['p' + i]) onPress(pl.idx);
+    st.prev['p' + i] = now;
+  }
+  for (const i of GP_DROP_BTNS) {
+    const now = b(i);
+    if (now && !st.prev['d' + i]) discardFor(pl.idx);
+    st.prev['d' + i] = now;
+  }
+  return out;
 }
 
 function onPress(idx = 0) {
@@ -1160,9 +1210,9 @@ function updatePlaying(dt) {
       P.timeLeft -= dt;
       if (pullMode === 'hold') {
         // 长按蓄力：按住以均速上涨，松手缓慢回落
-        const held = pl.idx === 0
+        const held = (pl.idx === 0
           ? (!!keys.Space || pullTouchHold)
-          : !!(keys.Enter || keys.NumpadEnter);
+          : !!(keys.Enter || keys.NumpadEnter)) || gpState[pl.idx].pullNow;
         const shovelMult = hasItem(pl, 'shovel') ? 1.7 : 1; // 铁锹
         if (held) {
           P.progress += (dt / P.holdTime) * shovelMult;

@@ -598,6 +598,38 @@ try {
   if (!magnetWorked) throw new Error('磁铁应自动吸附成熟萝卜');
   console.log('   ✓ 装备格：空槽拾取 / 满槽拒捡 / 丢弃后再捡 / 磁铁吸附');
 
+  // ⑭ 手柄（Joy-Con 兼容）：stub 两个手柄，第二个控制 P2 移动+拔取
+  await page.evaluate(() => {
+    const mk = () => ({ axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) });
+    window.__gp1 = mk();
+    window.__gp2 = mk();
+    navigator.getGamepads = () => [window.__gp1, window.__gp2];
+    const G = window.__GAME__;
+    const r = G.radishes[1];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true;
+    G.players[1].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
+  });
+  await sleep(200);
+  const gpX0 = await page.evaluate(() => window.__GAME__.players[1].bunny.group.position.x);
+  await page.evaluate(() => { window.__gp2.axes[0] = -1; });
+  await sleep(400);
+  const gpX1 = await page.evaluate(() => window.__GAME__.players[1].bunny.group.position.x);
+  if (gpX1 - gpX0 > -0.3) throw new Error(`手柄左摇杆应移动 P2: ${gpX0}->${gpX1}`);
+  // 边沿触发拔取（先传送回萝卜旁）
+  await page.evaluate(() => {
+    window.__gp2.axes[0] = 0;
+    const G = window.__GAME__;
+    const r = G.radishes[1];
+    G.players[1].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
+    window.__gp2.buttons[0].pressed = true;
+  });
+  await sleep(150);
+  await page.evaluate(() => { window.__gp2.buttons[0].pressed = false; });
+  await sleep(150);
+  const gpPull = await page.evaluate(() => window.__GAME__.players[1].pull.active);
+  if (!gpPull) throw new Error('手柄 A 键应触发 P2 拔取');
+  console.log('   ✓ 手柄：第二手柄控制 P2 移动 + A 键拔取');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));
