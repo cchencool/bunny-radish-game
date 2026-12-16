@@ -1,0 +1,71 @@
+# AGENTS.md — 小兔拔萝卜 · 工作指南
+
+面向在本仓库工作的 AI agent / 新工程师。改代码前先读这里，避免踩已知的坑。
+
+## 项目速览
+
+- 纯前端 3D 休闲游戏：Three.js 程序化建模 + WebAudio 合成音效，**无外部美术/音频资源**，esbuild 打包单文件 ESM bundle（`dist/`）。
+- git 根 = `bunny-radish-game/`；remote `origin` → GitHub `cchencool/bunny-radish-game`，`main` 分支推送后 GitHub Pages 自动发布（用户用手机经 Pages 验收，**每个被接受的改动都要 push origin main**，用户已预授权推送、无需再问）。
+- 用户用中文交流；UI 文案、代码注释一律中文。
+
+## 环境与命令
+
+```bash
+npm run build                                  # esbuild --bundle --minify → dist/（含 index.html 注入与 style.css 拷贝）
+npm run dev                                    # watch 模式
+python3 -m http.server 8788 --directory dist   # 本地服务；挂了用 nohup 重启
+node test/smoke.mjs                            # 全量玩法断言 ①-⑮（主力回归）
+node test/mobile.mjs                           # 移动端摇杆/不滚动
+node test/limbs.mjs                            # 四肢造型回归（截图留档）
+node test/styles.mjs                            # 5 版兔子形象截图
+node test/menu-style.mjs                       # 菜单形象/模式 UI 截图
+```
+
+- 测试用 `puppeteer-core` + 本地 Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，flags `--no-sandbox --enable-unsafe-swiftshader`，headless `'new'`。
+- 测试内 `sleep()` 等待帧；断言失败直接 `throw`，smoke 末尾还会检查收集到的 pageerror。
+
+## 架构地图
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/main.js` | 主循环/状态机/2P 玩家系统/拔取判定/塞子/HUD/菜单接线/debug 钩子（~1500 行，最大文件） |
+| `src/bunny.js` | 兔子建模：`BUNNY_STYLES` 5 版风格表、`setStyle()`、`setTint()`（染白材质）、四肢动画 |
+| `src/mole.js` | 鼹鼠 AI：目标加权/出洞预告/偷取状态机/追夺/带赃/回洞避塞/与萝卜软碰撞 |
+| `src/radish.js` | 萝卜/卷心菜品种与生长状态机（growing→ripe→pulled/stolen） |
+| `src/pickups.js` | 道具：8 种漫画矢量图标（canvas 绘制 sprite）、刷新池、`EQUIP_KINDS`/`ITEM_META` 导出 |
+| `src/minimap.js` | 雷达 canvas；`update(..., players)` 接受玩家数组（单玩家回退兼容） |
+| `src/world.js` / `theme.js` / `fx.js` / `audio.js` | 场景 / 卡通材质+描边 / 粒子震屏 / WebAudio |
+
+main.js 关键区域（行号随改动漂移，按名字找）：players 基础设施（`makePlayer`/`resetPlayers`/`playerMid`）→ 输入（`KEYMAPS`/`readMoveDir`/`onPress`/手柄 `readGamepad`）→ 拔取（`startPull`/`endPull`/`succeedPull`/`failPull`）→ 塞子（`cork` 对象携带者制）→ 鼹鼠事件（`handleMoleEvent`/`checkMoleCollision`）→ HUD（`updateHud`/`updateSlotHud`）→ `startGame`/`gameOver` → 菜单接线 → `updatePlaying`（每玩家循环）→ animate/相机 → 文件尾 `window.__GAME__` debug 钩子。
+
+### debug 钩子 `window.__GAME__`
+
+`GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx, PULL(get), setPMode, backToMenu, setPullMode, setBunnyStyle, getBunnyStyle, spawnPickup, debugTimeBonus, resetRescue, corkDebug`。测试与手工验证全靠它；加新系统时记得同步暴露。
+
+## 关键不变量与调参（改前必读）
+
+- **塞子不变量**：场上未塞洞始终 ≥2；`pushOutPlug()` 维持。
+- **偷取时机规则**：萝卜只在鼹鼠**拔取完成那一刻**才绑定为赃物（`m.carry`）；完成前被吓跑 → 萝卜留地成熟 +5 分、鼹鼠空手逃；带赃被截停 → 赃萝卜掉地上，走过即拾=直接拔出；赃物逃逸 3s 后原地复长。
+- **鼹鼠↔萝卜软碰撞**：切向滑开 + 预测式排斥（前方 1.6u）+ 已承诺侧偏置，子步 ≤0.05s；smoke ⑪ 断言最近距离 ≥0.5。
+- 鼹鼠减速 1.8；玩家速度 6.5；逃匿倍速 1.6×；偷取扣分 easy/normal/hard = 20/30/40；鼠袭间隔 22-32s 出 2 只；紧迫度橡皮筋（残局加密集/加钟）。
+- 救援时钟 ≤15s/≤8s；时钟道具 +8s 不设上限、残局回时倍率最高 ×2.5。
+- 装备格：每玩家 2 槽；满槽拒捡（道具留地 + 节流提示）；丢弃键 P1=`X`、P2=`右Shift`/`Numpad0`；道具时长见 `ITEM_META`（shovel 10s，其余 8s）。
+- 手柄映射：连接顺序 → P1/P2；移动 axes[0/1]（死区 0.25）或十字键 12-15；拔 = 按钮 0/1/4/5（边沿触发 onPress + hold 查询）；丢弃 = 8/9/10。
+- localStorage 键：`bunnyRadishStyle`、`bunnyRadishPMode`、最佳分数（仅单人记录）。
+
+## 约定与坑
+
+- **样式**：一切新角色/道具走 `theme.js` 的 `toonMat` + `addOutline`；道具图标走 `pickups.js` 的 canvas `DRAW` 函数（漫画粗描边风），别引入位图。
+- **esbuild 坑**：`--minify` 默认 ascii 输出，中文串在 bundle 里变 `\u88C5` 这类**大写 hex** 转义——校验线上 bundle 时 grep 转义码，别 grep 中文。
+- **单布尔陷阱（已修）**：`pickups` 的 `p.near` 是每道具一个布尔，多人各自调 `checkCollision` 会互相覆盖；收集判定已改为 main 里按玩家循环直判距离。新增"按玩家判定"的逻辑不要复用共享标志位。
+- **2P 输入**：方向键在双人模式只给 P2（`KEYMAPS`）；手柄/摇杆只接 P1。加按键时想清楚归属。
+- **smoke 写法**：变量名别与前面小节重名（曾撞 `posBefore`）；测试里要用的成熟萝卜必须自己强制 `state='ripe'; growth=1`（开局全 growing）；手柄用 stub `navigator.getGamepads`（注意 `[null, pad]` 会把 pad 分给 P1，要 `[pad1, pad2]` 才能映射 P2）。
+- **apply_patch 坑**：hunk 必须按文件行序排列；上下文行从最新读取复制（中文同音字打错会整片拒绝）；宁可拆小 hunk。
+- 沙箱到 github.io 的网络可能劣化（curl 超时/残包），线上校验失败先重试或换转义码 grep，不要误判部署失败；push 成功即视为发布触发。
+
+## 验收流程
+
+1. `npm run build` → `node test/smoke.mjs`（必须全绿）→ 涉及 UI/移动端再跑 mobile/styles。
+2. 本地 `python3 -m http.server 8788 --directory dist` 手玩关键路径。
+3. `git add -A && git commit && git push origin main`（预授权，不必询问）。
+4. 回复用户：中文、先结论后细节、附 commit hash。
