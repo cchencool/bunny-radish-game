@@ -28,7 +28,7 @@ node test/menu-style.mjs                       # 菜单形象/模式 UI 截图
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main.js` | 主循环/状态机/2P 玩家系统/拔取判定/塞子/HUD/菜单接线/debug 钩子（~1500 行，最大文件） |
+| `src/main.js` | 主循环/状态机/1-4 人玩家系统/拔取判定/塞子/HUD/菜单接线/debug 钩子（~1550 行，最大文件） |
 | `src/bunny.js` | 兔子建模：`BUNNY_STYLES` 5 版风格表、`setStyle()`、`setTint()`（染白材质）、四肢动画 |
 | `src/mole.js` | 鼹鼠 AI：目标加权/出洞预告/偷取状态机/追夺/带赃/回洞避塞/与萝卜软碰撞 |
 | `src/radish.js` | 萝卜/卷心菜品种与生长状态机（growing→ripe→pulled/stolen） |
@@ -40,7 +40,7 @@ main.js 关键区域（行号随改动漂移，按名字找）：players 基础�
 
 ### debug 钩子 `window.__GAME__`
 
-`GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx, PULL(get), setPMode, backToMenu, setPullMode, setBunnyStyle, getBunnyStyle, spawnPickup, debugTimeBonus, resetRescue, corkDebug`。测试与手工验证全靠它；加新系统时记得同步暴露。
+`GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx, PULL(get), setPMode, setPCount, backToMenu, setPullMode, setBunnyStyle, getBunnyStyle, spawnPickup, debugTimeBonus, resetRescue, corkDebug`。测试与手工验证全靠它；加新系统时记得同步暴露。
 
 ## 关键不变量与调参（改前必读）
 
@@ -49,16 +49,19 @@ main.js 关键区域（行号随改动漂移，按名字找）：players 基础�
 - **鼹鼠↔萝卜软碰撞**：切向滑开 + 预测式排斥（前方 1.6u）+ 已承诺侧偏置，子步 ≤0.05s；smoke ⑪ 断言最近距离 ≥0.5。
 - 鼹鼠减速 1.8；玩家速度 6.5；逃匿倍速 1.6×；偷取扣分 easy/normal/hard = 20/30/40；鼠袭间隔 22-32s 出 2 只；紧迫度橡皮筋（残局加密集/加钟）。
 - 救援时钟 ≤15s/≤8s；时钟道具 +8s 不设上限、残局回时倍率最高 ×2.5。
-- 装备格：每玩家 2 槽；满槽拒捡（道具留地 + 节流提示）；丢弃键 P1=`X`、P2=`右Shift`/`Numpad0`；道具时长见 `ITEM_META`（shovel 10s，其余 8s）。
-- 手柄映射：连接顺序 → P1/P2；移动 axes[0/1]（死区 0.25）或十字键 12-15；拔 = 按钮 0/1/4/5（边沿触发 onPress + hold 查询）；丢弃 = 8/9/10。
-- localStorage 键：`bunnyRadishStyle`、`bunnyRadishPMode`、最佳分数（仅单人记录）。
+- 装备格：每玩家 2 槽；满槽拒捡（道具留地 + 节流提示）；丢弃键 P1=`X`、P2=`右Shift`/`Numpad0`、P3=`V`、P4=`;`；道具时长见 `ITEM_META`（shovel 10s，其余 8s）。
+- 多人人数：`pCount` 2-4（coop/vs 下生效，`bunnyRadishPCount` 记忆）；出生点 `SPOTS` 按人数查表。
+- 手柄映射：连接顺序 → P1-P4；移动 axes[0/1]（死区 0.25）或十字键 12-15；拔 = 按钮 0/1/4/5（边沿触发 onPress + hold 查询）；丢弃 = 8/9/10。
+- **多人运镜等权重**：相机取所有玩家位置包围盒中心 + 按视锥自适应拉远（`k∈[1,3.2]`），smoke ⑯ 断言四角玩家全在 NDC 画面内且中心不偏；雷达/装备格 top 在 `updateHud` 里动态避开分数面板（面板随人数变高，曾盖住分数行）。
+- localStorage 键：`bunnyRadishStyle1`~`bunnyRadishStyle4`、`bunnyRadishPCount`、`bunnyRadishPMode`、`bunnyRadishDiff`、`bunnyRadishPullMode`、最佳分数（仅单人记录）。
 
 ## 约定与坑
 
 - **样式**：一切新角色/道具走 `theme.js` 的 `toonMat` + `addOutline`；道具图标走 `pickups.js` 的 canvas `DRAW` 函数（漫画粗描边风），别引入位图。
 - **esbuild 坑**：`--minify` 默认 ascii 输出，中文串在 bundle 里变 `\u88C5` 这类**大写 hex** 转义——校验线上 bundle 时 grep 转义码，别 grep 中文。
 - **单布尔陷阱（已修）**：`pickups` 的 `p.near` 是每道具一个布尔，多人各自调 `checkCollision` 会互相覆盖；收集判定已改为 main 里按玩家循环直判距离。新增"按玩家判定"的逻辑不要复用共享标志位。
-- **2P 输入**：方向键在双人模式只给 P2（`KEYMAPS`）；手柄/摇杆只接 P1。加按键时想清楚归属。
+- **多人输入**：`KEYMAPS` 每人一块键区（P1 WASD / P2 方向键 / P3 TFGH / P4 IJKL），拔取键 `HOLD_KEYS`（空格/Enter/R/O）；单人模式 WASD 与方向键都归 P1；触屏摇杆/拔按钮只接 P1；手柄按连接顺序 P1-P4。加按键时想清楚归属。
+- **hidden 属性坑**：作者 CSS 的 `display:flex` 会盖掉 UA 的 `[hidden]{display:none}`——style.css 已有全局 `[hidden]{display:none!important}`，新增显隐逻辑直接用 `hidden` 属性即可，别再写能压过它的规则。
 - **smoke 写法**：变量名别与前面小节重名（曾撞 `posBefore`）；测试里要用的成熟萝卜必须自己强制 `state='ripe'; growth=1`（开局全 growing）；手柄用 stub `navigator.getGamepads`（注意 `[null, pad]` 会把 pad 分给 P1，要 `[pad1, pad2]` 才能映射 P2）。
 - **apply_patch 坑**：hunk 必须按文件行序排列；上下文行从最新读取复制（中文同音字打错会整片拒绝）；宁可拆小 hunk。
 - 沙箱到 github.io 的网络可能劣化（curl 超时/残包），线上校验失败先重试或换转义码 grep，不要误判部署失败；push 成功即视为发布触发。

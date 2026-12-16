@@ -16,12 +16,16 @@
       <div class="hud-panel hud-left">
         <div class="hud-row"><span class="p-dot" id="pdot1" hidden></span><span class="hud-icon">🥕</span><span id="hud-score">0</span></div>
         <div class="hud-row" id="hud-score2-wrap" hidden><span class="p-dot" id="pdot2" hidden></span><span class="hud-icon">🥕</span><span id="hud-score2">0</span></div>
+        <div class="hud-row" id="hud-score3-wrap" hidden><span class="p-dot" id="pdot3" hidden></span><span class="hud-icon">🥕</span><span id="hud-score3">0</span></div>
+        <div class="hud-row" id="hud-score4-wrap" hidden><span class="p-dot" id="pdot4" hidden></span><span class="hud-icon">🥕</span><span id="hud-score4">0</span></div>
         <div class="hud-row small"><span class="hud-icon">🏆</span><span id="hud-best">0</span></div>
       </div>
       <canvas id="minimap" width="150" height="116"></canvas>
       <div id="slot-ui" class="hidden">
         <div class="slot-row"><span class="slot-tag">P1</span><div class="slot" id="slot-0-0"></div><div class="slot" id="slot-0-1"></div></div>
         <div class="slot-row" id="slot-row2" hidden><span class="slot-tag">P2</span><div class="slot" id="slot-1-0"></div><div class="slot" id="slot-1-1"></div></div>
+        <div class="slot-row" id="slot-row3" hidden><span class="slot-tag">P3</span><div class="slot" id="slot-2-0"></div><div class="slot" id="slot-2-1"></div></div>
+        <div class="slot-row" id="slot-row4" hidden><span class="slot-tag">P4</span><div class="slot" id="slot-3-0"></div><div class="slot" id="slot-3-1"></div></div>
       </div>
       <div class="hud-panel hud-center">
         <div id="hud-time">90</div>
@@ -44,6 +48,14 @@
     <div id="pull-ui2" class="hidden">
       <div id="pull-label2">P2 狂按 Enter 拔萝卜!</div>
       <div id="pull-bar-wrap2"><div id="pull-bar2"></div></div>
+    </div>
+    <div id="pull-ui3" class="hidden">
+      <div id="pull-label3">P3 狂按 R 拔萝卜!</div>
+      <div id="pull-bar-wrap3"><div id="pull-bar3"></div></div>
+    </div>
+    <div id="pull-ui4" class="hidden">
+      <div id="pull-label4">P4 狂按 O 拔萝卜!</div>
+      <div id="pull-bar-wrap4"><div id="pull-bar4"></div></div>
     </div>
 
     <!-- 飘字层 -->
@@ -71,65 +83,122 @@
           <p>🥕 菜园里还混种了 <b>胡萝卜</b> 和 <b>卷心菜</b>，分值更高</p>
           <p>🪵 捡<b>塞子</b>去塞鼹鼠洞，洞就出不来鼹鼠（至少留 2 个洞，塞多了鼹鼠会推出来）</p>
           <p>💧 收集 <b>水滴</b> 让全场成熟，⭐ <b>化肥</b> 翻倍，⏰ <b>时钟</b> +8秒；拔萝卜也回时间，手速快就能一直玩下去!</p>
-          <p>👥 <b>双人模式</b>：P1 = WASD + 空格，P2 = 方向键 + Enter；协作共享分数，对战各算各的比总分</p>
-          <p>🎮 <b>手柄</b>（Switch Joy-Con 兼容）：左摇杆/十字键移动，A/B/SL/SR 拔萝卜，-/+/截屏丢弃；接两个手柄分别对应 P1/P2</p>
-          <p>⏱️ 限时挑战，看你能拔多少！</p>
+          <p>👥 <b>多人模式（2-4 人）</b>：P1 = WASD+空格 · P2 = 方向键+Enter · P3 = TFGH+R · P4 = IJKL+O；协作共享总分，对战各算各的比总分</p>
+          <p>🎮 <b>手柄</b>（Switch Joy-Con 兼容）：左摇杆/十字键移动，A/B/SL/SR 拔萝卜，-/+/截屏丢弃；按连接顺序对应 P1-P4</p>
+          <p>⏱️ 限时挑战，看你们能拔多少！</p>
         </div>
         </div>
         <div class="col-right">
-        <div class="diff-label">玩家模式</div>
-        <div class="diff-row" id="p-row">
-          <button class="p-btn" data-p="1">👤 单人</button>
-          <button class="p-btn" data-p="coop">👥 双人协作</button>
-          <button class="p-btn" data-p="vs">⚔️ 双人对战</button>
-        </div>
-        <p class="diff-desc" id="p-desc"></p>
-        <div class="diff-label">拔萝卜方式</div>
-        <div class="diff-row" id="mode-row">
-          <button class="mode-btn" data-mode="mash">⚡ 快速连点</button>
-          <button class="mode-btn" data-mode="hold">✊ 长按蓄力</button>
-        </div>
-        <p class="diff-desc" id="mode-desc"></p>
-        <div class="diff-label">小兔形象</div>
-        <div class="diff-row" id="style-row">
-          <button class="style-btn" data-style="classic">🐰 经典</button>
-          <button class="style-btn" data-style="chibi">🍡 Q版</button>
-          <button class="style-btn" data-style="overall">🩳 背带裤</button>
-          <button class="style-btn" data-style="ribbon">🎀 蝴蝶结</button>
-          <button class="style-btn" data-style="scarf">🧣 围巾</button>
-        </div>
-        <p class="diff-desc" id="style-desc"></p>
-        <div id="p2-box" hidden>
-          <div class="diff-label">P2 小兔形象</div>
-          <div class="diff-row" id="style-row2">
-            <button class="style-btn" data-style="classic">🐰 经典</button>
-            <button class="style-btn" data-style="chibi">🍡 Q版</button>
-            <button class="style-btn" data-style="overall">🩳 背带裤</button>
-            <button class="style-btn" data-style="ribbon">🎀 蝴蝶结</button>
-            <button class="style-btn" data-style="scarf">🧣 围巾</button>
+        <div class="opt-group">
+          <div class="diff-label">玩家模式</div>
+          <div class="diff-row" id="p-row">
+            <button class="p-btn" data-p="1">👤 单人</button>
+            <button class="p-btn" data-p="coop">🤝 协作</button>
+            <button class="p-btn" data-p="vs">⚔️ 对战</button>
           </div>
-          <div class="diff-label">P1 配色</div>
-          <div class="diff-row tint-row" id="tint-row">
-            <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
-            <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
-            <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
-            <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
-          </div>
-          <div class="diff-label">P2 配色</div>
-          <div class="diff-row tint-row" id="tint-row2">
-            <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
-            <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
-            <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
-            <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+          <p class="diff-desc" id="p-desc"></p>
+          <div id="count-box" hidden>
+            <div class="diff-label">玩家人数</div>
+            <div class="diff-row" id="count-row">
+              <button class="count-btn" data-count="2">👥 2 人</button>
+              <button class="count-btn" data-count="3">👪 3 人</button>
+              <button class="count-btn" data-count="4">🎉 4 人</button>
+            </div>
           </div>
         </div>
-        <div class="diff-label">选择难度</div>
-        <div class="diff-row" id="diff-row">
-          <button class="diff-btn" data-diff="easy">🌱 简单</button>
-          <button class="diff-btn" data-diff="normal">🥕 普通</button>
-          <button class="diff-btn" data-diff="hard">🔥 困难</button>
+        <div class="opt-group">
+          <div class="diff-label">小兔形象 & 配色</div>
+          <div class="setup-panel">
+            <div class="setup-row" id="psetup1">
+              <span class="setup-tag" style="background:#ffffff">P1</span>
+              <div class="setup-ctrl">
+                <div class="style-mini" id="style-row1">
+                  <button class="style-btn" data-style="classic" title="经典">🐰</button>
+                  <button class="style-btn" data-style="chibi" title="Q版">🍡</button>
+                  <button class="style-btn" data-style="overall" title="背带裤">🩳</button>
+                  <button class="style-btn" data-style="ribbon" title="蝴蝶结">🎀</button>
+                  <button class="style-btn" data-style="scarf" title="围巾">🧣</button>
+                </div>
+                <div class="tint-mini" id="tint-row1">
+                  <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+                  <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+                  <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+                  <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+                </div>
+              </div>
+            </div>
+            <div class="setup-row" id="psetup2" hidden>
+              <span class="setup-tag" style="background:#ffc9de">P2</span>
+              <div class="setup-ctrl">
+                <div class="style-mini" id="style-row2">
+                  <button class="style-btn" data-style="classic" title="经典">🐰</button>
+                  <button class="style-btn" data-style="chibi" title="Q版">🍡</button>
+                  <button class="style-btn" data-style="overall" title="背带裤">🩳</button>
+                  <button class="style-btn" data-style="ribbon" title="蝴蝶结">🎀</button>
+                  <button class="style-btn" data-style="scarf" title="围巾">🧣</button>
+                </div>
+                <div class="tint-mini" id="tint-row2">
+                  <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+                  <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+                  <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+                  <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+                </div>
+              </div>
+            </div>
+            <div class="setup-row" id="psetup3" hidden>
+              <span class="setup-tag" style="background:#e8c9a0">P3</span>
+              <div class="setup-ctrl">
+                <div class="style-mini" id="style-row3">
+                  <button class="style-btn" data-style="classic" title="经典">🐰</button>
+                  <button class="style-btn" data-style="chibi" title="Q版">🍡</button>
+                  <button class="style-btn" data-style="overall" title="背带裤">🩳</button>
+                  <button class="style-btn" data-style="ribbon" title="蝴蝶结">🎀</button>
+                  <button class="style-btn" data-style="scarf" title="围巾">🧣</button>
+                </div>
+                <div class="tint-mini" id="tint-row3">
+                  <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+                  <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+                  <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+                  <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+                </div>
+              </div>
+            </div>
+            <div class="setup-row" id="psetup4" hidden>
+              <span class="setup-tag" style="background:#bcc8d8">P4</span>
+              <div class="setup-ctrl">
+                <div class="style-mini" id="style-row4">
+                  <button class="style-btn" data-style="classic" title="经典">🐰</button>
+                  <button class="style-btn" data-style="chibi" title="Q版">🍡</button>
+                  <button class="style-btn" data-style="overall" title="背带裤">🩳</button>
+                  <button class="style-btn" data-style="ribbon" title="蝴蝶结">🎀</button>
+                  <button class="style-btn" data-style="scarf" title="围巾">🧣</button>
+                </div>
+                <div class="tint-mini" id="tint-row4">
+                  <button class="tint-btn" data-tint="0" style="background:#ffffff" title="白"></button>
+                  <button class="tint-btn" data-tint="1" style="background:#ffc9de" title="粉"></button>
+                  <button class="tint-btn" data-tint="2" style="background:#e8c9a0" title="奶茶"></button>
+                  <button class="tint-btn" data-tint="3" style="background:#bcc8d8" title="灰蓝"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p class="diff-desc" id="style-desc"></p>
         </div>
-        <p class="diff-desc" id="diff-desc"></p>
+        <div class="opt-group">
+          <div class="diff-label">拔萝卜方式</div>
+          <div class="diff-row" id="mode-row">
+            <button class="mode-btn" data-mode="mash">⚡ 快速连点</button>
+            <button class="mode-btn" data-mode="hold">✊ 长按蓄力</button>
+          </div>
+          <p class="diff-desc" id="mode-desc"></p>
+          <div class="diff-label">选择难度</div>
+          <div class="diff-row" id="diff-row">
+            <button class="diff-btn" data-diff="easy">🌱 简单</button>
+            <button class="diff-btn" data-diff="normal">🥕 普通</button>
+            <button class="diff-btn" data-diff="hard">🔥 困难</button>
+          </div>
+          <p class="diff-desc" id="diff-desc"></p>
+        </div>
         <button id="btn-start" class="btn-big">开始游戏 🥕</button>
         <p class="tip" id="best-line"></p>
         </div>

@@ -24,19 +24,23 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
 
 const world = buildWorld(scene);
-let bunnyStyle = localStorage.getItem('bunnyRadishStyle');
-if (!BUNNY_STYLES[bunnyStyle]) bunnyStyle = 'ribbon'; // 默认 V4 蝴蝶结版
-let bunnyStyle2 = localStorage.getItem('bunnyRadishStyle2');
-if (!BUNNY_STYLES[bunnyStyle2]) bunnyStyle2 = 'scarf';
+// 1-4 人：P1-P4 形象/配色各自独立（localStorage 按玩家存）
+const DEFAULT_STYLES = ['ribbon', 'scarf', 'classic', 'chibi'];
+const bunnyStyles = DEFAULT_STYLES.map((d, i) => {
+  const k = localStorage.getItem('bunnyRadishStyle' + (i + 1));
+  return BUNNY_STYLES[k] ? k : d;
+});
 let pMode = localStorage.getItem('bunnyRadishPMode');
 if (pMode !== 'coop' && pMode !== 'vs') pMode = '1'; // 1 | coop | vs
-const TINT_COLORS = [0xffffff, 0xffc9de, 0xe8c9a0, 0xbcc8d8]; // 白/粉/奶茶/灰蓝：2P 配色区分
-let tintIdx = [0, 1];
-const bunnyPool = [createBunny(bunnyStyle), createBunny(bunnyStyle2)];
-bunnyPool[0].group.position.set(0, 0, 7);
-bunnyPool[1].group.position.set(2.2, 0, 7);
-scene.add(bunnyPool[0].group);
-scene.add(bunnyPool[1].group); // 双人模式才可见
+let pCount = parseInt(localStorage.getItem('bunnyRadishPCount') || '2', 10);
+if (![2, 3, 4].includes(pCount)) pCount = 2; // 多人人数（coop/vs 下 2-4）
+const TINT_COLORS = [0xffffff, 0xffc9de, 0xe8c9a0, 0xbcc8d8]; // 白/粉/奶茶/灰蓝：4P 配色区分
+let tintIdx = [0, 1, 2, 3];
+const bunnyPool = [0, 1, 2, 3].map(i => createBunny(bunnyStyles[i]));
+bunnyPool.forEach((b, i) => {
+  b.group.position.set((i - 1.5) * 2.2, 0, 7);
+  scene.add(b.group); // 仅活跃玩家可见（resetPlayers 控制）
+});
 const bunny = bunnyPool[0]; // P1 兼容别名（菜单待机 / 调试钩子）
 const moles = createMoleManager(scene);
 const pickups = createPickupManager(scene);
@@ -147,7 +151,7 @@ function updateCork(dt, t) {
       cork.carrier = picker.idx;
       audio.powerup();
       spawnFloater(new THREE.Vector3(picker.bunny.group.position.x, 2, picker.bunny.group.position.z),
-        picker.idx === 0 ? 'P1 捡到塞子！' : 'P2 捡到塞子！', 'big');
+        `P${picker.idx + 1} 捡到塞子！`, 'big');
       dom.cork.textContent = `🪵 P${picker.idx + 1} 拿着塞子 → 去塞鼹鼠洞`;
       dom.cork.classList.remove('hidden');
     }
@@ -200,8 +204,12 @@ const dom = {
   cork: $('hud-cork'),
   pullUI: $('pull-ui'), pullBar: $('pull-bar'), pullName: $('pull-name'), pullLabel: $('pull-label'),
   pullUI2: $('pull-ui2'), pullBar2: $('pull-bar2'), pullLabel2: $('pull-label2'),
+  pullUI3: $('pull-ui3'), pullBar3: $('pull-bar3'), pullLabel3: $('pull-label3'),
+  pullUI4: $('pull-ui4'), pullBar4: $('pull-bar4'), pullLabel4: $('pull-label4'),
   score2: $('hud-score2'), score2Wrap: $('hud-score2-wrap'), pdot1: $('pdot1'), pdot2: $('pdot2'),
-  floaters: $('floaters'),
+  score3: $('hud-score3'), score3Wrap: $('hud-score3-wrap'), pdot3: $('pdot3'),
+  score4: $('hud-score4'), score4Wrap: $('hud-score4-wrap'), pdot4: $('pdot4'),
+  floaters: $('floaters'), minimap: $('minimap'),
   screenStart: $('screen-start'), screenPause: $('screen-pause'), screenOver: $('screen-over'),
   overScore: $('over-score'), overCount: $('over-count'), overCombo: $('over-combo'),
   overRank: $('over-rank'), overBest: $('over-best'), bestLine: $('best-line'),
@@ -252,7 +260,7 @@ for (let c = 0; c < 6; c++) {
   }
 }
 
-// ================= 玩家（单人 / 双人协作 / 双人对战） =================
+// ================= 玩家（1-4 人：单人 / 协作 / 对战） =================
 function makePull() {
   return { active: false, radish: null, progress: 0, timeLeft: 0, holdTime: 0 };
 }
@@ -262,7 +270,7 @@ function makePlayer(idx) {
   return {
     idx,
     bunny: bunnyPool[idx],
-    style: idx === 0 ? bunnyStyle : bunnyStyle2,
+    style: bunnyStyles[idx],
     tint: TINT_COLORS[tintIdx[idx]],
     score: 0, pulls: 0,
     combo: 0, comboTimer: 0, maxCombo: 0,
@@ -277,12 +285,12 @@ function makePlayer(idx) {
 function resetPlayers() {
   players.length = 0;
   players.push(makePlayer(0));
-  if (pMode !== '1') players.push(makePlayer(1));
+  if (pMode !== '1') for (let i = 1; i < pCount; i++) players.push(makePlayer(i));
   for (const pl of players) {
     pl.bunny.setStyle(pl.style);
     pl.bunny.setTint(pl.tint);
   }
-  bunnyPool[1].group.visible = players.length > 1;
+  bunnyPool.forEach((b, i) => { b.group.visible = i < players.length; });
 }
 resetPlayers(); // 菜单待机：按所选模式预览兔子
 
@@ -311,8 +319,12 @@ window.addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space') onPress(0);
   if (e.code === 'Enter' || e.code === 'NumpadEnter') onPress(players.length > 1 ? 1 : 0);
+  if (e.code === 'KeyR' && players.length > 2) onPress(2);
+  if (e.code === 'KeyO' && players.length > 3) onPress(3);
   if (e.code === 'KeyX') discardFor(0);
   if (e.code === 'ShiftRight' || e.code === 'Numpad0') discardFor(players.length > 1 ? 1 : 0);
+  if (e.code === 'KeyV' && players.length > 2) discardFor(2);
+  if (e.code === 'Semicolon' && players.length > 3) discardFor(3);
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
@@ -327,10 +339,15 @@ document.addEventListener('click', e => {
   if (b) b.blur();
 });
 
+// P1 WASD / P2 方向键 / P3 TFGH / P4 IJKL（4 人各占一块键区，互不冲突）
 const KEYMAPS = [
   { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
   { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' },
+  { up: 'KeyT', down: 'KeyG', left: 'KeyF', right: 'KeyH' },
+  { up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL' },
 ];
+// 各玩家拔取键（hold 模式按住判定用；边沿触发在 keydown 里）
+const HOLD_KEYS = [['Space'], ['Enter', 'NumpadEnter'], ['KeyR'], ['KeyO']];
 
 function readMoveDir(pl) {
   const d = { x: 0, z: 0 };
@@ -363,7 +380,7 @@ function readMoveDir(pl) {
 // 移动 = 左摇杆(0/1) 或十字键(12-15)；拔 = A/B/SL/SR(0,1,4,5)；丢弃 = -/+/截屏(8,9,10)
 const GP_PULL_BTNS = [0, 1, 4, 5];
 const GP_DROP_BTNS = [8, 9, 10];
-const gpState = [{ prev: {}, pullNow: false }, { prev: {}, pullNow: false }];
+const gpState = [0, 1, 2, 3].map(() => ({ prev: {}, pullNow: false }));
 function gamepadFor(idx) {
   const gps = navigator.getGamepads ? navigator.getGamepads() : [];
   let k = 0;
@@ -437,10 +454,12 @@ function findNearRipeRadish(pl, range = 1.8) {
   return best;
 }
 
-// 每名玩家一套拔取 UI（P2 用第二条）
+// 每名玩家一套拔取 UI（P2-P4 依次叠放）
 const pullUIs = [
   { wrap: dom.pullUI, label: dom.pullLabel, bar: dom.pullBar, name: dom.pullName },
   { wrap: dom.pullUI2, label: dom.pullLabel2, bar: dom.pullBar2, name: null },
+  { wrap: dom.pullUI3, label: dom.pullLabel3, bar: dom.pullBar3, name: null },
+  { wrap: dom.pullUI4, label: dom.pullLabel4, bar: dom.pullBar4, name: null },
 ];
 function startPull(pl, rad) {
   const P = pl.pull;
@@ -459,7 +478,7 @@ function startPull(pl, rad) {
   const ui = pullUIs[pl.idx];
   ui.wrap.classList.remove('hidden');
   if (ui.name) ui.name.textContent = `${rad.data.type.name} · ${rad.data.type.score}分`;
-  const keyName = pl.idx === 0 ? '空格' : 'Enter';
+  const keyName = ['空格', 'Enter', 'R', 'O'][pl.idx] || '空格';
   if (pullMode === 'hold') {
     ui.label.textContent = isTouchDevice && pl.idx === 0 ? '按住「拔!」按钮蓄力!' : `按住 ${keyName} 蓄力拔萝卜!`;
   } else {
@@ -749,20 +768,29 @@ function handlePickup(kind, p) {
 }
 
 // ================= HUD =================
+const tintCss = c => `#${c.toString(16).padStart(6, '0')}`;
 function updateHud() {
   updateSlotHud();
   const vs = pMode === 'vs' && players.length > 1;
+  const scoreEls = [dom.score2, dom.score3, dom.score4];
+  const wraps = [dom.score2Wrap, dom.score3Wrap, dom.score4Wrap];
+  const dots = [dom.pdot2, dom.pdot3, dom.pdot4];
   if (vs) {
     dom.score.textContent = players[0].score;
-    dom.score2.textContent = players[1].score;
-    dom.score2Wrap.hidden = false;
     dom.pdot1.hidden = false;
-    dom.pdot2.hidden = false;
-    dom.pdot1.style.background = `#${players[0].tint.toString(16).padStart(6, '0')}`;
-    dom.pdot2.style.background = `#${players[1].tint.toString(16).padStart(6, '0')}`;
+    dom.pdot1.style.background = tintCss(players[0].tint);
+    for (let i = 0; i < 3; i++) {
+      const on = (i + 1) < players.length;
+      wraps[i].hidden = !on;
+      dots[i].hidden = !on;
+      if (on) {
+        scoreEls[i].textContent = players[i + 1].score;
+        dots[i].style.background = tintCss(players[i + 1].tint);
+      }
+    }
   } else {
     dom.score.textContent = GAME.score;
-    dom.score2Wrap.hidden = true;
+    for (let i = 0; i < 3; i++) { wraps[i].hidden = true; dots[i].hidden = true; }
   }
   dom.best.textContent = Math.max(GAME.best, GAME.score);
   const combo = players.reduce((m, p) => Math.max(m, p.combo), 0);
@@ -772,16 +800,23 @@ function updateHud() {
   } else {
     dom.combo.classList.add('hidden');
   }
+  // 雷达/装备格绝对定位，需避开左侧分数面板（人数多时面板变高，否则盖住分数行）
+  const hl = document.querySelector('.hud-left');
+  const mmTop = 14 + hl.offsetHeight + 8;
+  dom.minimap.style.top = mmTop + 'px';
+  $('slot-ui').style.top = (mmTop + 126) + 'px';
 }
 
 // ================= 装备格（最多 2 件，满则丢弃才能捡） =================
 const slotEls = [
   [document.getElementById('slot-0-0'), document.getElementById('slot-0-1')],
   [document.getElementById('slot-1-0'), document.getElementById('slot-1-1')],
+  [document.getElementById('slot-2-0'), document.getElementById('slot-2-1')],
+  [document.getElementById('slot-3-0'), document.getElementById('slot-3-1')],
 ];
 function hasItem(pl, key) { return pl.slots.some(s => s && s.key === key); }
 function updateSlotHud() {
-  document.getElementById('slot-row2').hidden = players.length < 2;
+  for (let i = 2; i <= 4; i++) document.getElementById(`slot-row${i}`).hidden = players.length < i;
   for (const pl of players) {
     for (let i = 0; i < 2; i++) {
       const el = slotEls[pl.idx][i];
@@ -835,7 +870,14 @@ function startGame() {
   moles.setMax(DIFF.maxMoles);
   moles.setPullTimeMult(DIFF.pullTimeMult);
   resetPlayers();
-  const spots = players.length > 1 ? [[-2.5, 7], [2.5, 7]] : [[0, 7]];
+  // 出生点：1-4 人各占一块，互不挤占
+  const SPOTS = {
+    1: [[0, 7]],
+    2: [[-2.5, 7], [2.5, 7]],
+    3: [[-3.8, 6.6], [0, 8], [3.8, 6.6]],
+    4: [[-4.4, 6.4], [-1.5, 8], [1.5, 8], [4.4, 6.4]],
+  };
+  const spots = SPOTS[players.length] || SPOTS[1];
   players.forEach((pl, i) => {
     pl.bunny.group.position.set(spots[i][0], 0, spots[i][1]);
     pl.bunny.state.stunned = 0;
@@ -879,8 +921,8 @@ function gameOver() {
   dom.overCount.textContent = GAME.radishCount;
   dom.overCombo.textContent = GAME.maxCombo;
   const vs = pMode === 'vs' && players.length > 1;
-  // 分数滚动 count-up
-  const target = vs ? Math.max(players[0].score, players[1].score) : GAME.score;
+  // 分数滚动 count-up（对战取最高分）
+  const target = vs ? Math.max(...players.map(p => p.score)) : GAME.score;
   const t0 = performance.now();
   const countUp = (now) => {
     const k = Math.min(1, (now - t0) / 800);
@@ -904,8 +946,12 @@ function gameOver() {
     [r80, '🥈 努力的小白兔!'], [0, '🥉 再接再厉，胡萝卜在等你!'],
   ];
   if (vs) {
-    dom.overRank.textContent = players[0].score === players[1].score
-      ? '🤝 平局!' : `🏆 P${players[0].score > players[1].score ? 1 : 2} 获胜!`;
+    // 2-4 人胜负：并列第一即平局
+    const maxS = Math.max(...players.map(p => p.score));
+    const winners = players.filter(p => p.score === maxS).map(p => p.idx + 1);
+    dom.overRank.textContent = winners.length > 1
+      ? `🤝 平局! P${winners.join(' / P')} 并列第一`
+      : `🏆 P${winners[0]} 获胜!`;
   } else {
     dom.overRank.textContent = ranks.find(([min]) => target >= min)[1];
   }
@@ -984,7 +1030,7 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
 });
 refreshModeUI();
 
-// 小兔形象选择
+// 小兔形象选择（P1-P4 各自独立）
 const STYLE_DESCS = {
   classic: '最初的小白兔，圆润朴素',
   chibi: '大头大眼小身子，软萌担当',
@@ -992,66 +1038,84 @@ const STYLE_DESCS = {
   ribbon: '耳朵上别只红蝴蝶结，乖',
   scarf: '红围巾小冒险家，风雪无阻',
 };
+let lastStyleKey = bunnyStyles[0]; // 说明栏跟随最后一次点击的形象
+let previewBunny = null; // 换形象时相机推近预览的兔子
 function refreshStyleUI() {
-  document.querySelectorAll('#style-row .style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle));
-  document.querySelectorAll('#style-row2 .style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyle2));
-  document.querySelectorAll('#tint-row .tint-btn').forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[0]));
-  document.querySelectorAll('#tint-row2 .tint-btn').forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[1]));
-  $('style-desc').textContent = STYLE_DESCS[bunnyStyle] || '';
+  for (let i = 0; i < 4; i++) {
+    document.querySelectorAll(`#style-row${i + 1} .style-btn`)
+      .forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyles[i]));
+    document.querySelectorAll(`#tint-row${i + 1} .tint-btn`)
+      .forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[i]));
+  }
+  $('style-desc').textContent = STYLE_DESCS[lastStyleKey] || '';
 }
-document.querySelectorAll('#style-row .style-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    bunnyStyle = btn.dataset.style;
-    localStorage.setItem('bunnyRadishStyle', bunnyStyle);
-    bunnyPool[0].setStyle(bunnyStyle);
-    refreshStyleUI();
-    stylePreviewT = 2.2; // 推近看清新形象
-    document.body.classList.add('style-preview'); // 卡片左移让出画面
-    clearTimeout(stylePreviewTO);
-    stylePreviewTO = setTimeout(() => document.body.classList.remove('style-preview'), 2300);
-    audio.ensure();
-    audio.tick();
-  });
-});
-document.querySelectorAll('#style-row2 .style-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    bunnyStyle2 = btn.dataset.style;
-    localStorage.setItem('bunnyRadishStyle2', bunnyStyle2);
-    bunnyPool[1].setStyle(bunnyStyle2);
-    refreshStyleUI();
-    audio.ensure();
-    audio.tick();
-  });
-});
-// 配色区分（2P）：菜单里点色点即时预览
-for (const [rowId, idx] of [['tint-row', 0], ['tint-row2', 1]]) {
-  document.querySelectorAll(`#${rowId} .tint-btn`).forEach(btn => {
+for (let i = 0; i < 4; i++) {
+  document.querySelectorAll(`#style-row${i + 1} .style-btn`).forEach(btn => {
     btn.addEventListener('click', () => {
-      tintIdx[idx] = +btn.dataset.tint;
-      bunnyPool[idx].setTint(TINT_COLORS[tintIdx[idx]]);
-      for (const pl of players) if (pl.idx === idx) pl.tint = TINT_COLORS[tintIdx[idx]];
+      bunnyStyles[i] = btn.dataset.style;
+      localStorage.setItem('bunnyRadishStyle' + (i + 1), bunnyStyles[i]);
+      bunnyPool[i].setStyle(bunnyStyles[i]);
+      for (const pl of players) if (pl.idx === i) pl.style = bunnyStyles[i];
+      lastStyleKey = btn.dataset.style;
+      refreshStyleUI();
+      previewBunny = bunnyPool[i];
+      stylePreviewT = 2.2; // 推近看清新形象
+      document.body.classList.add('style-preview'); // 卡片左移让出画面
+      clearTimeout(stylePreviewTO);
+      stylePreviewTO = setTimeout(() => document.body.classList.remove('style-preview'), 2300);
+      audio.ensure();
+      audio.tick();
+    });
+  });
+  // 配色区分：菜单里点色点即时预览（多人 HUD 色点同色）
+  document.querySelectorAll(`#tint-row${i + 1} .tint-btn`).forEach(btn => {
+    btn.addEventListener('click', () => {
+      tintIdx[i] = +btn.dataset.tint;
+      bunnyPool[i].setTint(TINT_COLORS[tintIdx[i]]);
+      for (const pl of players) if (pl.idx === i) pl.tint = TINT_COLORS[tintIdx[i]];
       refreshStyleUI();
       audio.ensure();
       audio.tick();
     });
   });
 }
-// 玩家模式：单人 / 双人协作 / 双人对战
-const P_DESCS = {
-  '1': '单人经典节奏，WASD 或方向键 + 空格',
-  coop: '两只兔同片田，共享总分分工协作（拔萝卜/塞洞/捡道具）',
-  vs: '两只兔各算各的分，时间结束比总分定胜负',
-};
+// 玩家人数（2-4，coop/vs 下生效）
+function refreshCountUI() {
+  document.querySelectorAll('.count-btn').forEach(b => b.classList.toggle('active', +b.dataset.count === pCount));
+}
+document.querySelectorAll('.count-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    pCount = +btn.dataset.count;
+    localStorage.setItem('bunnyRadishPCount', String(pCount));
+    resetPlayers(); // 菜单待机同步预览全部玩家
+    refreshPUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+// 玩家模式：单人 / 协作 / 对战（人数 2-4）
+const KEY_HINTS = ['P1 WASD+空格', 'P2 方向键+Enter', 'P3 TFGH+R', 'P4 IJKL+O'];
+function pDescText() {
+  if (pMode === '1') return '单人经典节奏，WASD 或方向键 + 空格';
+  const what = pMode === 'coop' ? '共享总分、分工协作（拔萝卜/塞洞/捡道具）' : '各算各的分，时间结束比总分定胜负';
+  return `${pCount} 只兔同片田，${what}（${KEY_HINTS.slice(0, pCount).join(' / ')}）`;
+}
 function refreshPUI() {
   document.querySelectorAll('.p-btn').forEach(b => b.classList.toggle('active', b.dataset.p === pMode));
-  $('p-desc').textContent = P_DESCS[pMode];
-  $('p2-box').hidden = pMode === '1';
+  $('p-desc').textContent = pDescText();
+  const multi = pMode !== '1';
+  $('count-box').hidden = !multi;
+  // P2-P4 形象行按人数显隐；单人只显示 P1 行
+  for (let i = 1; i < 4; i++) $(`psetup${i + 1}`).hidden = !multi || pCount < i + 1;
+  // 配色点只在多人有意义
+  document.querySelectorAll('.tint-mini').forEach(el => { el.hidden = !multi; });
+  refreshCountUI();
 }
 document.querySelectorAll('.p-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     pMode = btn.dataset.p;
     localStorage.setItem('bunnyRadishPMode', pMode);
-    resetPlayers(); // 菜单待机同步预览 P2
+    resetPlayers(); // 菜单待机同步预览全部玩家
     refreshPUI();
     audio.ensure();
     audio.tick();
@@ -1215,10 +1279,10 @@ function updatePlaying(dt) {
     if (P.active) {
       P.timeLeft -= dt;
       if (pullMode === 'hold') {
-        // 长按蓄力：按住以均速上涨，松手缓慢回落
-        const held = (pl.idx === 0
-          ? (!!keys.Space || pullTouchHold)
-          : !!(keys.Enter || keys.NumpadEnter)) || gpState[pl.idx].pullNow;
+        // 长按蓄力：按住以均速上涨，松手缓慢回落（P1-P4 各认各的拔取键）
+        const held = HOLD_KEYS[pl.idx].some(c => keys[c])
+          || (pl.idx === 0 && pullTouchHold)
+          || gpState[pl.idx].pullNow;
         const shovelMult = hasItem(pl, 'shovel') ? 1.7 : 1; // 铁锹
         if (held) {
           P.progress += (dt / P.holdTime) * shovelMult;
@@ -1381,7 +1445,7 @@ function animate() {
   }
 
   // --- 相机 ---
-  const bp = bunny.group.position;
+  const bp = (previewBunny || bunny).group.position;
   if (GAME.state === 'menu') {
     if (stylePreviewT > 0) {
       // 换形象预览：相机推近兔子，2 秒后回到环绕
@@ -1402,16 +1466,27 @@ function animate() {
   } else if (window.__FREEZE_CAM__) {
     // 测试/截图模式：相机由外部控制
   } else {
-    // 跟随玩家中点；两人拉得越开相机越远，保证都在画面里
-    const mid = playerMid();
-    let spread = 0;
+    // 多人运镜：取所有玩家位置的包围盒，等权重取景——
+    // 中心=包围盒中心（每个角色贡献相同），距离按 FOV 自适应拉远，保证人人都在画面里
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const pl of players) {
-      spread = Math.max(spread, Math.hypot(
-        pl.bunny.group.position.x - mid.x, pl.bunny.group.position.z - mid.z));
+      const p = pl.bunny.group.position;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
     }
+    const mid = { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+    const halfW = (maxX - minX) / 2 + 2.2; // 画面留边
+    const halfD = (maxZ - minZ) / 2 + 2.6;
     const anyPull = players.some(pl => pl.pull.active);
-    const k = 1 + Math.min(0.45, spread * 0.07);
     const off = anyPull ? camOffsetPull : camOffset;
+    // 由视锥估算所需视距：横向按水平 FOV，纵向按俯视角压缩后的等效深度
+    const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const tanH = tanV * Math.max(0.5, camera.aspect);
+    const need = Math.max(halfW / tanH, halfD / (tanV * 0.9)) * 1.1;
+    const base = Math.hypot(off.y - 1, off.z);
+    const k = Math.max(1, Math.min(3.2, need / base));
     camTarget.set(mid.x + off.x * k, off.y * (1 + (k - 1) * 0.5), mid.z + off.z * k);
     camera.position.lerp(camTarget, 1 - Math.pow(0.001, dt));
     camLook.lerp(new THREE.Vector3(mid.x, 1, mid.z), 1 - Math.pow(0.0001, dt));
@@ -1448,10 +1523,19 @@ animate();
 window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx,
   get PULL() { return players[0].pull; },
   setPMode: m => { pMode = m; resetPlayers(); refreshPUI(); },
+  setPCount: n => { if ([2, 3, 4].includes(n)) { pCount = n; localStorage.setItem('bunnyRadishPCount', String(n)); resetPlayers(); refreshPUI(); } },
   backToMenu,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
-  setBunnyStyle: k => { if (BUNNY_STYLES[k]) { bunnyStyle = k; bunny.setStyle(k); refreshStyleUI(); } },
-  getBunnyStyle: () => bunnyStyle,
+  setBunnyStyle: k => {
+    if (!BUNNY_STYLES[k]) return;
+    bunnyStyles[0] = k;
+    localStorage.setItem('bunnyRadishStyle1', k);
+    bunnyPool[0].setStyle(k);
+    if (players[0]) players[0].style = k;
+    lastStyleKey = k;
+    refreshStyleUI();
+  },
+  getBunnyStyle: () => bunnyStyles[0],
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),
   debugTimeBonus: () => pullTimeBonus({ time: 2 }),
   resetRescue: () => { rescue15 = false; rescue8 = false; },

@@ -707,6 +707,132 @@ try {
   if (st.carrier !== -1) throw new Error(`塞洞后应释放携带: ${JSON.stringify(st)}`);
   console.log('   ✓ 塞子：P2 拾起 + P2 塞洞');
 
+  // ⑯ 4P 模式：人数选择 / P3·P4 键区 / 4 人 HUD / 等权重运镜
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  // 单人：隐藏人数区与 P2-P4 行、配色点
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(120);
+  const soloUI = await page.evaluate(() => ({
+    countHidden: document.getElementById('count-box').hidden,
+    p4Hidden: document.getElementById('psetup4').hidden,
+    tintHidden: document.getElementById('tint-row1').hidden,
+  }));
+  if (!soloUI.countHidden || !soloUI.p4Hidden || !soloUI.tintHidden) {
+    throw new Error(`单人模式 UI 显隐错误: ${JSON.stringify(soloUI)}`);
+  }
+  // 4 人协作
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(120);
+  await page.click('.count-btn[data-count="4"]');
+  await sleep(150);
+  const setupVisible = await page.evaluate(() =>
+    !document.getElementById('psetup4').hidden && !document.getElementById('count-box').hidden);
+  if (!setupVisible) throw new Error('4 人模式应显示人数区与 P4 形象行');
+  await page.click('#btn-start');
+  await sleep(300);
+  const n4 = await page.evaluate(() => window.__GAME__.players.length);
+  if (n4 !== 4) throw new Error(`协作模式应 4 名玩家: ${n4}`);
+  // P3 用 T 移动 / P4 用 J 移动，互不影响 P1
+  const mvBefore = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return {
+      p3z: G.players[2].bunny.group.position.z,
+      p4x: G.players[3].bunny.group.position.x,
+      p1x: G.players[0].bunny.group.position.x,
+    };
+  });
+  await page.keyboard.down('KeyT');
+  await page.keyboard.down('KeyJ');
+  await sleep(400);
+  await page.keyboard.up('KeyT');
+  await page.keyboard.up('KeyJ');
+  const mvAfter = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return {
+      p3z: G.players[2].bunny.group.position.z,
+      p4x: G.players[3].bunny.group.position.x,
+      p1x: G.players[0].bunny.group.position.x,
+    };
+  });
+  if (Math.abs(mvAfter.p3z - mvBefore.p3z) < 0.3) throw new Error(`P3 的 T 键移动无效: ${JSON.stringify(mvAfter)}`);
+  if (Math.abs(mvAfter.p4x - mvBefore.p4x) < 0.3) throw new Error(`P4 的 J 键移动无效: ${JSON.stringify(mvAfter)}`);
+  if (Math.abs(mvAfter.p1x - mvBefore.p1x) > 0.05) throw new Error(`P3/P4 按键不应移动 P1: ${JSON.stringify(mvAfter)}`);
+  // P3 按 R / P4 按 O 独立拔取（各有一套拔取条）
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes[2];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    G.players[2].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
+  });
+  await page.keyboard.press('KeyR');
+  await sleep(150);
+  const pull34 = await page.evaluate(() => ({
+    p3: window.__GAME__.players[2].pull.active,
+    ui3: !document.getElementById('pull-ui3').classList.contains('hidden'),
+  }));
+  if (!pull34.p3 || !pull34.ui3) throw new Error(`P3 应按 R 拔取并显示 P3 拔取条: ${JSON.stringify(pull34)}`);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes[3];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    G.players[3].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
+  });
+  await page.keyboard.press('KeyO');
+  await sleep(150);
+  const pull4 = await page.evaluate(() => ({
+    p4: window.__GAME__.players[3].pull.active,
+    ui4: !document.getElementById('pull-ui4').classList.contains('hidden'),
+  }));
+  if (!pull4.p4 || !pull4.ui4) throw new Error(`P4 应按 O 拔取并显示 P4 拔取条: ${JSON.stringify(pull4)}`);
+  // 4 人对战：四行分数 HUD + 四行装备格
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  await page.click('.p-btn[data-p="vs"]');
+  await sleep(120);
+  await page.click('#btn-start');
+  await sleep(300);
+  const hud4 = await page.evaluate(() => ({
+    s2: !document.getElementById('hud-score2-wrap').hidden,
+    s3: !document.getElementById('hud-score3-wrap').hidden,
+    s4: !document.getElementById('hud-score4-wrap').hidden,
+    slot3: !document.getElementById('slot-row3').hidden,
+    slot4: !document.getElementById('slot-row4').hidden,
+  }));
+  if (!hud4.s2 || !hud4.s3 || !hud4.s4 || !hud4.slot3 || !hud4.slot4) {
+    throw new Error(`4P 对战 HUD 应全部显示: ${JSON.stringify(hud4)}`);
+  }
+  // 等权重运镜：四兔放场地四角，等相机收敛后应全部在画面内、包围盒中心≈画面中心
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.moles.clear();
+    G.players[0].bunny.group.position.set(-9, 0, -3);
+    G.players[1].bunny.group.position.set(9, 0, -3);
+    G.players[2].bunny.group.position.set(-9, 0, 7);
+    G.players[3].bunny.group.position.set(9, 0, 7);
+  });
+  await sleep(1800);
+  const camFit = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const cam = G.camera;
+    cam.updateMatrixWorld();
+    const pts = G.players.map(pl => {
+      const v = pl.bunny.group.position.clone();
+      v.y = 1;
+      v.project(cam);
+      return { x: +v.x.toFixed(3), y: +v.y.toFixed(3) };
+    });
+    const cx = (Math.min(...pts.map(p => p.x)) + Math.max(...pts.map(p => p.x))) / 2;
+    return { pts, cx: +cx.toFixed(3) };
+  });
+  for (const p of camFit.pts) {
+    if (Math.abs(p.x) > 0.98 || Math.abs(p.y) > 0.98) {
+      throw new Error(`4P 运镜有角色出画: ${JSON.stringify(camFit.pts)}`);
+    }
+  }
+  if (Math.abs(camFit.cx) > 0.25) throw new Error(`相机中心偏移（角色权重不等）: cx=${camFit.cx}`);
+  console.log('   ✓ 4P：人数选择 / P3·P4 键区拔取 / 4 行 HUD / 等权重运镜全员入画');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

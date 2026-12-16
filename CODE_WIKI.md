@@ -36,7 +36,7 @@
 | 零外部资源 | 所有 3D 模型用 Three.js 几何体程序化拼装；所有音效/BGM 用 WebAudio 实时合成；所有 2D 图标用 canvas 矢量绘制。**仓库中没有任何图片/音频素材文件** |
 | 单文件产物 | esbuild 打包为单个 ESM bundle（`dist/bundle.js`），`dist/` 可直接静态部署 |
 | 赛璐璐卡通风 | `MeshToonMaterial` 分色光照 + 反向壳描边 + 高饱和调色板 + 漫画贴纸 UI |
-| 多人 | 单人 / 双人协作 / 双人对战；键盘双人、手柄双人、移动端虚拟摇杆（仅 P1） |
+| 多人 | 单人 / 协作 / 对战，人数 2-4；键盘四人键区、手柄按连接顺序 P1-P4、移动端虚拟摇杆（仅 P1） |
 | 自动化测试 | puppeteer-core + 本地 Chrome 无头浏览器做全玩法断言与截图回归 |
 
 ### 技术栈
@@ -319,15 +319,16 @@ bunny-radish-game/
 **玩家基础设施**
 
 - `makePlayer(idx)`（L261）：每玩家独立状态对象——`score`/`pulls`（对战分）、`combo`/`comboTimer`/`maxCombo`、`pull`（拔取状态：`{active, radish, progress, timeLeft, holdTime}`）、`pressTimes`（连点节奏滑窗）、`slots[2]`（装备格）、`spin`（高连击旋转跳）、`hintT`/`hudT`（节流计时）。
-- `resetPlayers()`（L277）：按 `pMode` 重建 `players` 数组（`'1'` → 1 人；`coop`/`vs` → 2 人），应用各自形象与配色；P2 兔子仅在双人时可见。
+- `resetPlayers()`：按 `pMode` + `pCount` 重建 `players` 数组（`'1'` → 1 人；`coop`/`vs` → `pCount` 人，2-4），应用各自形象与配色；`bunnyPool` 里非活跃玩家兔子隐藏。
 - `playerMid()`（L289）：玩家位置中点，供相机跟随、鼹鼠目标加权、保底钟使用。
 
 **输入**
 
-- `KEYMAPS`（L330）：P1 = WASD，P2 = 方向键。单人模式下两套键都归 P1（`readMoveDir` 内分支）。
-- `readMoveDir(pl)`（L335）：键盘方向 + 虚拟摇杆（仅 P1）+ 手柄三源叠加。
-- `readGamepad(pl)`（L377）：按**连接顺序**分配手柄（第 1 个 → P1，第 2 个 → P2）。移动 = 左摇杆 `axes[0/1]`（死区 0.25）或十字键 buttons 12-15；拔取 = buttons `[0,1,4,5]`（A/B/SL/SR，边沿触发 `onPress` 并记录 `pullNow` 供 hold 模式）；丢弃 = buttons `[8,9,10]`（-/+/截屏）。边沿状态存 `gpState`。
-- 键盘：`Space` → P1 `onPress`；`Enter/NumpadEnter` → 双人时 P2；`KeyX` → P1 丢弃；`ShiftRight/Numpad0` → P2 丢弃；`KeyP/Escape` → 暂停。失焦/切后台清空按键防卡键；按钮点击后 `blur()` 防空格误触。
+- `KEYMAPS`：P1 = WASD，P2 = 方向键，P3 = TFGH，P4 = IJKL。单人模式下 WASD 与方向键都归 P1（`readMoveDir` 内分支）。
+- `HOLD_KEYS`：各玩家拔取键（空格 / Enter+NumpadEnter / R / O），hold 模式按住判定用。
+- `readMoveDir(pl)`：键盘方向 + 虚拟摇杆（仅 P1）+ 手柄三源叠加。
+- `readGamepad(pl)`：按**连接顺序**分配手柄（第 1 个 → P1 … 第 4 个 → P4）。移动 = 左摇杆 `axes[0/1]`（死区 0.25）或十字键 buttons 12-15；拔取 = buttons `[0,1,4,5]`（A/B/SL/SR，边沿触发 `onPress` 并记录 `pullNow` 供 hold 模式）；丢弃 = buttons `[8,9,10]`（-/+/截屏）。边沿状态存 `gpState`（4 份）。
+- 键盘：`Space` → P1 `onPress`；`Enter/NumpadEnter` → 多人时 P2；`KeyR` → P3、`KeyO` → P4（人数够才生效）；`KeyX`/`ShiftRight`/`Numpad0`/`KeyV`/`Semicolon` → 对应玩家丢弃；`KeyP/Escape` → 暂停。失焦/切后台清空按键防卡键；按钮点击后 `blur()` 防空格误触。
 
 **拔取链路**
 
@@ -356,7 +357,7 @@ bunny-radish-game/
 
 **塞子系统**（L55-186，`cork` 对象）
 
-- `cork = { carrier: -1, ground: null, spawnT: 3, flying: [] }`——**携带者制**：双人谁近谁拿、谁拿谁塞。
+- `cork = { carrier: -1, ground: null, spawnT: 3, flying: [] }`——**携带者制**：多人谁近谁拿、谁拿谁塞。
 - `updateCork(dt, t)`：飞行中塞子动画（0.7s 抛物线）；地上塞子浮动 + 最近玩家 <1.0 拾起（HUD 显示携带者）；无塞子时 8-14s 刷新一个；携带者靠近未塞洞 <1.1 → `plugBurrow`。
 - `plugBurrow(i)`（L83）：塞住地洞 + 塞子网格 + 飘字；随后检查**不变量：open 洞 <2 时 `pushOutPlug()` 随机顶掉一个塞子**（塞子 flying 落地可再捡）。
 
@@ -366,12 +367,12 @@ bunny-radish-game/
 - `gameOver()`（L869）：仅单人模式记录最佳分；结算界面分数 count-up（800ms 缓动）、三星逐个点亮（阈值 `DIFF.ranks[1..3]`）、称号按 `ranks` 四档、对战显示胜者/平局。
 - `togglePause()`/`backToMenu()`：状态切换 + BGM 停启 + 界面显隐。
 
-**菜单接线**（L945-1075）：难度/拔取方式/玩家模式三组按钮 + P1/P2 形象与配色按钮，全部写入 localStorage 并即时预览（换形象时相机推近 2.2s + 菜单卡片左移让出画面 `style-preview` class）。
+**菜单接线**：玩家模式（1/coop/vs）+ 人数（2/3/4，`count-btn`）+ 拔取方式 + 难度 + P1-P4 形象/配色行（`style-rowN`/`tint-rowN`，按 `pCount` 显隐），全部写入 localStorage 并即时预览（换形象时相机推近被改的那只兔 2.2s + 菜单卡片左移让出画面 `style-preview` class）。`refreshPUI` 控制 `count-box` 与 `psetupN` 显隐。
 
-**相机**（animate 内 L1383-1419）
+**相机**（animate 内）
 
-- 菜单：绕场慢速环绕（半径 16、高 9、角速度 0.15）；换形象预览时推近兔子特写。
-- 游戏中：跟随 `playerMid()`，两人间距越大 zoom out 越多（`k = 1 + min(0.45, spread×0.07)`）；任一玩家拔取时切换更近的 `camOffsetPull`。
+- 菜单：绕场慢速环绕（半径 16、高 9、角速度 0.15）；换形象预览时推近被改形象的那只兔特写（`previewBunny`）。
+- 游戏中（**等权重运镜**）：取所有玩家位置的包围盒，中心 = 盒中心（每个角色贡献相同）；由视锥估算所需视距 `k = clamp(max(halfW/tanH, halfD/(tanV×0.9))×1.1 / base, 1, 3.2)` 自适应拉远，保证人人都在画面内；任一玩家拔取时切换更近的 `camOffsetPull`。雷达与装备格 top 在 `updateHud` 里按分数面板高度动态下移，避免遮挡。
 - 测试钩子 `window.__FREEZE_CAM__ = true` 可冻结相机供截图脚本用。
 
 ### 5.2 [src/bunny.js](src/bunny.js) — 兔子建模（314 行）
@@ -457,7 +458,7 @@ bunny-radish-game/
 ### 5.10 [src/minimap.js](src/minimap.js) — 小雷达（68 行）
 
 - **`createMinimap(canvas)`** → `{ update({ radishes, moles, burrows, plugged, players, player, t }) }`。
-- 把 `FIELD` 线性映射到 150×116 canvas（PAD=7）：土地底色 → 地洞方格（灰=已塞/深棕=open）→ 萝卜彩点（按品种体色，成熟点更大）→ 鼹鼠红点（`stealing` 加脉冲圈）→ 玩家点（单人白点；双人按 `tint` 配色 + 深描边）。
+- 把 `FIELD` 线性映射到 150×116 canvas（PAD=7）：土地底色 → 地洞方格（灰=已塞/深棕=open）→ 萝卜彩点（按品种体色，成熟点更大）→ 鼹鼠红点（`stealing` 加脉冲圈）→ 玩家点（按 `tint` 配色 + 深描边，1-4 人同画）。
 - 解决「鼹鼠离屏看不见」的感知问题；`players` 数组优先，单传 `player` 兼容旧调用。
 
 ### 5.11 UI 层：[index.html](index.html) + [style.css](style.css)
@@ -507,8 +508,8 @@ bunny-radish-game/
 ### 6.4 其他常量
 
 - `FIELD` / `BASKET_POS`：world.js（见 5.6）
-- `TINT_COLORS = [白, 粉, 奶茶, 灰蓝]`：main.js L33，2P 配色；默认 `tintIdx = [0, 1]`（P1 白 / P2 粉）
-- `KEYMAPS`：main.js L330（P1 WASD / P2 方向键）
+- `TINT_COLORS = [白, 粉, 奶茶, 灰蓝]`：main.js，多人配色；默认 `tintIdx = [0, 1, 2, 3]`（P1-P4 各一色）
+- `KEYMAPS` / `HOLD_KEYS`：main.js（P1 WASD / P2 方向键 / P3 TFGH / P4 IJKL；拔取键 空格/Enter/R/O）
 - 手柄按钮：`GP_PULL_BTNS = [0,1,4,5]`、`GP_DROP_BTNS = [8,9,10]`、十字键 12-15、摇杆死区 0.25
 - 基础数值：玩家速度 6.5、鼹鼠速度 2.2-3.0（逃跑 ×1.6）、`MOLE_SLOW = 1.8`、拔取感应半径 1.8、走远取消 2.6、鼹鼠吓跑半径 1.1、掉赃拾取半径 0.9、道具拾取半径 1.0、塞子拾取 1.0/塞洞 1.1
 - 兔子田：6 列 × 3 行 = 18 根，x ∈ [-10,10]、z ∈ [-4,4] 加 ±0.6 抖动
@@ -559,21 +560,22 @@ fertMult  = fertTimer > 0 ? 2 : 1
 - 鼠袭事件：非简单难度每 22-32s，成熟 ≥3 时连出 2 只并飘「⚠ 鼠袭!」。
 - 出洞偏置 60% 最近玩家洞；出洞前 1.2s 土丘抖 + 洞眼脉冲预告；锁定目标头顶红「!」。
 
-### 7.7 2P 模式差异
+### 7.7 多人模式差异（1-4 人）
 
 | 维度 | 单人 `1` | 协作 `coop` | 对战 `vs` |
 | --- | --- | --- | --- |
-| 分数 | `GAME.score` | 共享 `GAME.score` | 各算各的 `pl.score`，结算比总分（平局 🤝） |
+| 人数 | 1 | `pCount`（2-4） | `pCount`（2-4） |
+| 分数 | `GAME.score` | 共享 `GAME.score` | 各算各的 `pl.score`，结算比总分（多人并列第一 🤝） |
 | 被偷扣分 | 共享分 | 共享分 + 双方连击清零 | 最近玩家分数 + 其连击 |
 | 最佳分记录 | ✅ | ❌ | ❌ |
-| HUD | 单分 | 单分 | 双分 + 双方配色点 |
+| HUD | 单分 | 单分 | 每人一行分数 + 各自配色点 |
 | 塞子 | P1 | **携带者制**：谁近谁拿谁塞 | 同左 |
-| 相机 | 跟随 P1 | 跟随中点，间距大自动 zoom out | 同左 |
+| 相机 | 跟随 P1 | 等权重包围盒取景 | 同左 |
 
 ### 7.8 输入归属
 
-- 方向键在双人模式**只给 P2**（`KEYMAPS`）；单人模式方向键归 P1。
-- 虚拟摇杆与「拔!」按钮**只接 P1**；手柄按连接顺序映射 P1/P2。
+- `KEYMAPS` 每人一块键区：P1 WASD / P2 方向键 / P3 TFGH / P4 IJKL；单人模式方向键归 P1。
+- 虚拟摇杆与「拔!」按钮**只接 P1**；手柄按连接顺序映射 P1-P4。
 - 加按键时先想清楚归属（AGENTS.md 反复强调的坑）。
 
 ---
@@ -628,7 +630,7 @@ graph TD
 | WebGL2 | 渲染 | main.js renderer |
 | CanvasTexture / 2D canvas | 全部程序化贴图与图标 | theme / pickups / world / radish / mole |
 | WebAudio | 音效与 BGM | audio.js |
-| Gamepad API | 手柄双人 | main.js `readGamepad` |
+| Gamepad API | 手柄多人（连接顺序 P1-P4） | main.js `readGamepad` |
 | Pointer Events + setPointerCapture | 虚拟摇杆 | main.js 触屏区 |
 | localStorage | 偏好持久化 | 见附录 B |
 | requestAnimationFrame | 主循环 | main.js |
@@ -700,7 +702,7 @@ push main（或手动触发）
 - **文案与注释一律中文**；UI 文案中文。
 - **新增系统必须同步暴露到 `window.__GAME__`**（测试与手工验证全靠它）。
 - **按玩家判定的逻辑不要复用共享标志位**（`pickups` 的 `p.near` 单布尔陷阱，见 5.5）。
-- **2P 输入归属**：方向键双人只给 P2；手柄/摇杆只接 P1（加按键想清楚归属）。
+- **多人输入归属**：`KEYMAPS` 每人一块键区，单人模式方向键归 P1；摇杆只接 P1；手柄按连接顺序 P1-P4（加按键想清楚归属）。
 - 手柄/键盘新按键要同时考虑边沿触发（onPress）与按住查询（hold 模式）两条路径。
 
 ### 已知坑
@@ -746,8 +748,8 @@ main.js 文件尾导出，测试与手工验证的唯一入口：
 
 | 键 | 值域 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `bunnyRadishStyle` | classic/chibi/overall/ribbon/scarf | ribbon | P1 形象 |
-| `bunnyRadishStyle2` | 同上 | scarf | P2 形象 |
+| `bunnyRadishStyle1`~`bunnyRadishStyle4` | classic/chibi/overall/ribbon/scarf | ribbon/scarf/classic/chibi | P1-P4 形象 |
+| `bunnyRadishPCount` | 2/3/4 | 2 | 多人人数 |
 | `bunnyRadishPMode` | 1/coop/vs | 1 | 玩家模式 |
 | `bunnyRadishDiff` | easy/normal/hard | normal | 难度 |
 | `bunnyRadishPullMode` | mash/hold | mash | 拔取方式 |
