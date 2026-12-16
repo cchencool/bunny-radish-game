@@ -55,7 +55,7 @@ function shake(amp, dur) { shakeAmp = amp; shakeDur = dur; shakeTime = dur; }
 // ================= 塞子（堵鼹鼠洞） =================
 // 捡拾塞子 → 靠近未塞的洞自动塞住；被塞的洞不出鼹鼠。
 // 不变量：至少保留 2 个未塞的洞，否则鼹鼠把任意一个塞子推出来丢走。
-const cork = { carried: false, ground: null, spawnT: 3, flying: [] };
+const cork = { carrier: -1, ground: null, spawnT: 3, flying: [] }; // carrier: 携带者玩家 idx，-1 = 无人携带
 const plugMeshes = moles.burrows.map(() => null);
 
 function buildCorkMesh() {
@@ -73,7 +73,7 @@ function buildCorkMesh() {
 }
 
 function spawnCorkGround(x, z) {
-  if (cork.ground || cork.carried) return;
+  if (cork.ground || cork.carrier >= 0) return;
   const mesh = buildCorkMesh();
   mesh.position.set(x, 0.15, z);
   scene.add(mesh);
@@ -81,7 +81,7 @@ function spawnCorkGround(x, z) {
 }
 
 function plugBurrow(i) {
-  cork.carried = false;
+  cork.carrier = -1;
   dom.cork.classList.add('hidden');
   moles.setPlugged(i, true);
   const b = moles.burrows[i];
@@ -117,7 +117,7 @@ function updateCork(dt, t) {
     f.t += dt / 0.7;
     if (f.t >= 1) {
       cork.flying.splice(i, 1);
-      if (!cork.ground && !cork.carried) {
+      if (!cork.ground && cork.carrier < 0) {
         f.mesh.position.set(f.tx, 0.15, f.tz);
         cork.ground = { x: f.tx, z: f.tz, mesh: f.mesh, phase: 0 };
       } else {
@@ -136,19 +136,25 @@ function updateCork(dt, t) {
     const g = cork.ground;
     g.mesh.position.y = 0.15 + Math.sin(t * 3 + g.phase) * 0.08;
     g.mesh.rotation.y += dt * 1.5;
-    const d = Math.hypot(g.x - bunny.group.position.x, g.z - bunny.group.position.z);
-    if (d < 1.0 && !cork.carried) {
+    // 任一玩家碰到即拾起（双人谁近谁拿）
+    const picker = players.reduce((a, b) =>
+      (Math.hypot(a.bunny.group.position.x - g.x, a.bunny.group.position.z - g.z) <=
+       Math.hypot(b.bunny.group.position.x - g.x, b.bunny.group.position.z - g.z)) ? a : b);
+    const d = Math.hypot(g.x - picker.bunny.group.position.x, g.z - picker.bunny.group.position.z);
+    if (d < 1.0 && cork.carrier < 0) {
       scene.remove(g.mesh);
       cork.ground = null;
-      cork.carried = true;
+      cork.carrier = picker.idx;
       audio.powerup();
-      spawnFloater(new THREE.Vector3(bunny.group.position.x, 2, bunny.group.position.z), '捡到塞子！', 'big');
+      spawnFloater(new THREE.Vector3(picker.bunny.group.position.x, 2, picker.bunny.group.position.z),
+        picker.idx === 0 ? 'P1 捡到塞子！' : 'P2 捡到塞子！', 'big');
+      dom.cork.textContent = `🪵 P${picker.idx + 1} 拿着塞子 → 去塞鼹鼠洞`;
       dom.cork.classList.remove('hidden');
     }
     return;
   }
 
-  if (!cork.carried) {
+  if (cork.carrier < 0) {
     cork.spawnT -= dt;
     // 塞子刷新更勤，保证随时有得捡
     if (cork.spawnT <= 0) {
@@ -158,8 +164,8 @@ function updateCork(dt, t) {
     return;
   }
 
-  // 携带中：靠近未塞的洞自动塞住
-  const bp = bunny.group.position;
+  // 携带中：携带者靠近未塞的洞自动塞住
+  const bp = players[cork.carrier].bunny.group.position;
   for (const b of moles.burrows) {
     if (moles.isPlugged(b.i)) continue;
     if (Math.hypot(b.x - bp.x, b.z - bp.z) < 1.1) { plugBurrow(b.i); break; }
@@ -167,7 +173,7 @@ function updateCork(dt, t) {
 }
 
 function resetCork() {
-  cork.carried = false;
+  cork.carrier = -1;
   if (cork.ground) { scene.remove(cork.ground.mesh); cork.ground = null; }
   for (const f of cork.flying) scene.remove(f.mesh);
   cork.flying.length = 0;
@@ -1455,7 +1461,7 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
       if (cork.ground) { scene.remove(cork.ground.mesh); cork.ground = null; }
       spawnCorkGround(x, z);
     },
-    give: () => { cork.carried = true; dom.cork.classList.remove('hidden'); },
-    state: () => ({ carried: cork.carried, ground: !!cork.ground, flying: cork.flying.length,
+    give: () => { cork.carrier = 0; dom.cork.classList.remove('hidden'); },
+    state: () => ({ carried: cork.carrier >= 0, carrier: cork.carrier, ground: !!cork.ground, flying: cork.flying.length,
       open: moles.openBurrowCount(), plugged: moles.pluggedCount() }),
   } };

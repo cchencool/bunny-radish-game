@@ -630,6 +630,32 @@ try {
   if (!gpPull) throw new Error('手柄 A 键应触发 P2 拔取');
   console.log('   ✓ 手柄：第二手柄控制 P2 移动 + A 键拔取');
 
+  // ⑮ 塞子：P2 也能捡拾与塞洞
+  const corkInfo = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const open = G.moles.burrows.findIndex(b => !G.moles.isPlugged(b.i));
+    const p = G.players[1].bunny.group.position;
+    G.corkDebug.spawn(p.x + 0.4, p.z);
+    return { open };
+  });
+  await sleep(300);
+  const carrier = await page.evaluate(() => window.__GAME__.corkDebug.state().carrier);
+  if (carrier !== 1) throw new Error(`塞子应由 P2 拾起: carrier=${carrier}`);
+  const plugged = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const open = G.moles.burrows.findIndex(b => !G.moles.isPlugged(b.i));
+    const p = G.players[1].bunny.group.position;
+    p.x = G.moles.burrows[open].x;
+    p.z = G.moles.burrows[open].z;
+    return open;
+  });
+  await sleep(300);
+  const isPluggedNow = await page.evaluate(i => window.__GAME__.moles.isPlugged(i), plugged);
+  if (!isPluggedNow) throw new Error(`P2 塞洞失败: open=${plugged}`);
+  const st = await page.evaluate(() => window.__GAME__.corkDebug.state());
+  if (st.carrier !== -1) throw new Error(`塞洞后应释放携带: ${JSON.stringify(st)}`);
+  console.log('   ✓ 塞子：P2 拾起 + P2 塞洞');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));
