@@ -68,4 +68,5 @@ main.js 关键区域（行号随改动漂移，按名字找）：players 基础�
 1. `npm run build` → `node test/smoke.mjs`（必须全绿）→ 涉及 UI/移动端再跑 mobile/styles。
 2. 本地 `python3 -m http.server 8788 --directory dist` 手玩关键路径。
 3. `git add -A && git commit && git push origin main`（预授权，不必询问）。
-4. 回复用户：中文、先结论后细节、附 commit hash。
+4. **每次 push 后同步更新 traesite 站点**（用户要求，勿遗漏）：用 `trae-remote-official:deployment` 插件把最新 `dist/` 重新部署到已有站点 `bunny-radish-game`（站点 ID `37pisfi55ry5j3suw4o`，https://37pisfi55ry5j3suw4o.traesite.cn ，可见性保持"所有人可见"）。StaticWeb 类型：构建产物 3 个文件复制到临时目录 `public/`，执行配置 `{}`；部署成功后展示部署卡片，回复中附部署 ID。GitHub Pages 由 push 自动触发，无需额外操作。
+5. 回复用户：中文、先结论后细节、附 commit hash。
