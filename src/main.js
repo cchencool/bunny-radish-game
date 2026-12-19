@@ -375,50 +375,337 @@ function readMoveDir(pl) {
   return d;
 }
 
-// ================= 手柄（Switch Joy-Con / Pro 手柄） =================
-// 连接顺序分配：第一个手柄 → P1，第二个 → P2（单人时第一个即可玩）
-// 移动 = 左摇杆(0/1) 或十字键(12-15)；拔 = A/B/SL/SR(0,1,4,5)；丢弃 = -/+/截屏(8,9,10)
-const GP_PULL_BTNS = [0, 1, 4, 5];
-const GP_DROP_BTNS = [8, 9, 10];
+// ================= 手柄（Switch Joy-Con 单只横持 / Switch Pro / 通用手柄） =================
+// 每个手柄按槽位（gp.index）分配角色 P1-P4，可在「手柄连接」界面确认/互换；
+// 新接上的手柄默认按最低空闲角色位自动分配（多个 Joy-Con 各控一只兔）。
+// 移动 = 左摇杆(0/1) 或十字键(12-15)；拔 = A/B/SL/SR(0,1,4,5) 等；丢弃 = 摇杆按下(10,11)；菜单 = -(8)/+(9)
+const GP_MENU_BTNS = [8, 9];
 const gpState = [0, 1, 2, 3].map(() => ({ prev: {}, pullNow: false }));
-function gamepadFor(idx) {
-  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
-  let k = 0;
-  for (const gp of gps) {
-    if (!gp) continue;
-    if (k === idx) return gp;
-    k++;
+// 分配表：slot -> playerIdx（-1 表示不控制）；持久化到 localStorage
+const gpAssign = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem('bunnyRadishGpAssign') || '{}');
+    const out = {};
+    for (const k in raw) {
+      const v = raw[k];
+      if (Number.isInteger(v) && v >= -1 && v <= 3) out[k] = v;
+    }
+    return out;
+  } catch (_) { return {}; }
+})();
+let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile }]
+const gpMenuPrev = {}; // slot -> 菜单键上一帧状态（边沿触发）
+let gpSig = null; // 连接/分配签名，变化时刷新摘要与界面
+let gpScreenOpen = false;
+
+function saveGpAssign() {
+  try { localStorage.setItem('bunnyRadishGpAssign', JSON.stringify(gpAssign)); } catch (_) { /* 隐私模式忽略 */ }
+}
+
+// 识别手柄类型（按 id / 任天堂 USB 厂商号 057e + 产品号）
+function classifyGamepad(gp) {
+  const id = String(gp.id || '');
+  const low = id.toLowerCase();
+  // Switch Joy-Con 单只：L=057e:2006，R=057e:2007
+  if (/joy-?con/i.test(low) || /057e[-:_ ]?200[67]/i.test(id)) {
+    let side = '';
+    if (/\(\s*l\s*\)|joy-?con[\s_-]*l\b|left|057e[-:_ ]?2006/i.test(id)) side = 'L';
+    else if (/\(\s*r\s*\)|joy-?con[\s_-]*r\b|right|057e[-:_ ]?2007/i.test(id)) side = 'R';
+    return {
+      kind: 'joycon', side,
+      label: side ? `Joy-Con (${side})` : 'Joy-Con 单只',
+      badge: side ? `横持 ${side === 'L' ? '左' : '右'} Joy-Con` : '横持模式',
+    };
   }
+  // Switch Pro 手柄：057e:2009
+  if (/pro\s*controller/i.test(low) || /057e[-:_ ]?2009/i.test(id)) {
+    return { kind: 'pro', side: '', label: 'Switch Pro 手柄', badge: '标准模式' };
+  }
+  return {
+    kind: 'generic', side: '',
+    label: id ? id.replace(/\s*\(.*$/, '').slice(0, 26) || '通用手柄' : '通用手柄',
+    badge: '标准映射',
+  };
+}
+
+function profileFor(info) {
+  if (info.kind === 'joycon') {
+    return {
+      // 单只 Joy-Con 横持：按左右旋转摇杆坐标（L 逆时针 90°、R 顺时针 90°）
+      axesRot: info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none',
+      // 单只 Joy-Con 无十字键：面板/肩键/扳机/SL·SR 位置都作拔取键
+      pullBtns: [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15],
+      dropBtns: [10, 11],
+      dpad: false,
+    };
+  }
+  if (info.kind === 'pro') {
+    return { axesRot: 'none', pullBtns: [0, 1, 4, 5, 6, 7], dropBtns: [10, 11], dpad: true };
+  }
+  return { axesRot: 'none', pullBtns: [0, 1, 4, 5], dropBtns: [10, 11], dpad: true };
+}
+
+// 每帧调用：刷新连接列表、自动分配、菜单键边沿、连接界面实时输入
+function refreshGamepads() {
+  const raw = navigator.getGamepads ? navigator.getGamepads() : [];
+  const list = [];
+  for (let i = 0; i < raw.length; i++) {
+    const gp = raw[i];
+    if (!gp || gp.connected === false) continue;
+    const slot = (typeof gp.index === 'number') ? gp.index : i;
+    const info = classifyGamepad(gp);
+    list.push({ slot, gp, info, profile: profileFor(info) });
+  }
+  // 自动分配：新手柄 → 最低空闲角色位（最多 4 人）
+  const used = new Set();
+  for (const e of list) {
+    const a = gpAssign[e.slot];
+    if (a !== undefined && a >= 0 && a <= 3) used.add(a);
+  }
+  for (const e of list) {
+    const a = gpAssign[e.slot];
+    if (a === undefined || a > 3) {
+      let free = 0;
+      while (free < 4 && used.has(free)) free++;
+      gpAssign[e.slot] = free < 4 ? free : -1;
+      if (free < 4) used.add(free);
+    }
+  }
+  // 同一角色只保留一个手柄（清理历史冲突配置）
+  const seen = new Set();
+  for (const e of list) {
+    const a = gpAssign[e.slot];
+    if (a >= 0) {
+      if (seen.has(a)) gpAssign[e.slot] = -1;
+      else seen.add(a);
+    }
+  }
+  gpEntries = list;
+  pollGpMenuButtons(list);
+  const sig = list.map(e => `${e.slot}|${e.gp.id || ''}|${gpAssign[e.slot]}`).join(';');
+  if (sig !== gpSig) {
+    gpSig = sig;
+    saveGpAssign();
+    updateGpSummary();
+    if (gpScreenOpen) renderGpList();
+  }
+  if (gpScreenOpen) updateGpLive();
+}
+
+// +/- 菜单键：边沿触发
+function pollGpMenuButtons(list) {
+  let pressed = false;
+  for (const e of list) {
+    const gp = e.gp;
+    const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+    const now = GP_MENU_BTNS.some(b);
+    if (now && !gpMenuPrev[e.slot]) pressed = true;
+    gpMenuPrev[e.slot] = now;
+  }
+  if (pressed) onGamepadMenuButton();
+}
+
+function onGamepadMenuButton() {
+  if (gpScreenOpen) { closeGamepadScreen(); return; }
+  if (GAME.state === 'playing' || GAME.state === 'paused') togglePause();
+  else if (GAME.state === 'over') backToMenu();
+}
+
+function gamepadEntryFor(idx) {
+  for (const e of gpEntries) if (gpAssign[e.slot] === idx) return e;
   return null;
 }
+
 function readGamepad(pl) {
   const out = { x: 0, z: 0 };
-  const gp = gamepadFor(pl.idx);
+  const entry = gamepadEntryFor(pl.idx);
   const st = gpState[pl.idx];
   st.pullNow = false;
-  if (!gp) return out;
+  if (!entry) return out;
+  const gp = entry.gp;
+  const prof = entry.profile;
   const dz = 0.25;
-  const ax = gp.axes[0] || 0, az = gp.axes[1] || 0;
+  const axes = gp.axes || [];
+  let ax = axes[0] || 0, az = axes[1] || 0;
+  // 单只 Joy-Con 横持：旋转摇杆坐标系（L 逆时针 90°：x=ay, z=-ax；R 顺时针 90°：x=-ay, z=ax）
+  if (prof.axesRot === 'L') { const t = ax; ax = az; az = -t; }
+  else if (prof.axesRot === 'R') { const t = ax; ax = -az; az = t; }
   if (Math.abs(ax) > dz) out.x += ax;
   if (Math.abs(az) > dz) out.z += az;
-  const b = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
-  if (b(14)) out.x -= 1;
-  if (b(15)) out.x += 1;
-  if (b(12)) out.z -= 1;
-  if (b(13)) out.z += 1;
+  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  if (prof.dpad) {
+    if (b(12)) out.z -= 1;
+    if (b(13)) out.z += 1;
+    if (b(14)) out.x -= 1;
+    if (b(15)) out.x += 1;
+  }
   // 拔取：边沿触发 onPress（连点模式逐次计），hold 模式另查按住状态
-  st.pullNow = GP_PULL_BTNS.some(b);
-  for (const i of GP_PULL_BTNS) {
+  st.pullNow = prof.pullBtns.some(b);
+  for (const i of prof.pullBtns) {
     const now = b(i);
     if (now && !st.prev['p' + i]) onPress(pl.idx);
     st.prev['p' + i] = now;
   }
-  for (const i of GP_DROP_BTNS) {
+  for (const i of prof.dropBtns) {
     const now = b(i);
     if (now && !st.prev['d' + i]) discardFor(pl.idx);
     st.prev['d' + i] = now;
   }
   return out;
+}
+
+// ---------- 手柄连接界面（确认每只手柄控制的角色） ----------
+function openGamepadScreen() {
+  if (GAME.state !== 'menu' && GAME.state !== 'paused') return;
+  dom.screenStart.classList.add('hidden');
+  dom.screenPause.classList.add('hidden');
+  $('screen-gamepad').classList.remove('hidden');
+  gpScreenOpen = true;
+  refreshGamepads();
+  renderGpList();
+  updateGpSummary();
+}
+
+function closeGamepadScreen() {
+  if (!gpScreenOpen) return;
+  gpScreenOpen = false;
+  $('screen-gamepad').classList.add('hidden');
+  if (GAME.state === 'paused') dom.screenPause.classList.remove('hidden');
+  else if (GAME.state === 'menu') dom.screenStart.classList.remove('hidden');
+}
+
+function updateGpSummary() {
+  const badge = $('gp-count-badge');
+  const sum = $('gp-summary');
+  if (!badge || !sum) return;
+  const n = gpEntries.length;
+  badge.textContent = String(n);
+  badge.classList.toggle('zero', n === 0);
+  if (!n) {
+    sum.textContent = '未检测到手柄 · 蓝牙连接 Joy-Con 横持 / Switch Pro 后自动识别';
+    return;
+  }
+  const parts = gpEntries.map(e => {
+    const a = gpAssign[e.slot];
+    return `${e.info.label} → ${a >= 0 ? 'P' + (a + 1) : '未分配'}`;
+  });
+  sum.textContent = `已连接 ${n} 个手柄：${parts.join('，')}`;
+}
+
+function renderGpList() {
+  const listEl = $('gp-list');
+  const emptyEl = $('gp-empty');
+  if (!listEl) return;
+  const maxPlayers = pMode === '1' ? 1 : pCount;
+  listEl.innerHTML = '';
+  emptyEl.hidden = gpEntries.length > 0;
+  gpEntries.forEach((e, i) => {
+    const a = gpAssign[e.slot];
+    const item = document.createElement('div');
+    item.className = 'gp-item';
+    item.dataset.slot = String(e.slot);
+    // 头部：编号 + 名称 + 类型徽章
+    const head = document.createElement('div');
+    head.className = 'gp-head';
+    const num = document.createElement('span');
+    num.className = 'gp-num';
+    num.textContent = `手柄 ${i + 1}`;
+    const name = document.createElement('span');
+    name.className = 'gp-name';
+    name.textContent = e.info.label;
+    const badge = document.createElement('span');
+    badge.className = 'gp-type-badge';
+    badge.textContent = e.info.badge;
+    head.append(num, name, badge);
+    item.appendChild(head);
+    // 角色分配按钮：P1-P4 / 不控制
+    const assign = document.createElement('div');
+    assign.className = 'gp-assign';
+    const lab = document.createElement('span');
+    lab.className = 'gp-assign-label';
+    lab.textContent = '控制角色';
+    assign.appendChild(lab);
+    for (let p = 0; p < 4; p++) {
+      const btn = document.createElement('button');
+      btn.className = 'gp-player-btn' + (a === p ? ' active' : '') + (p >= maxPlayers ? ' dim' : '');
+      btn.dataset.slot = String(e.slot);
+      btn.dataset.player = String(p);
+      btn.textContent = 'P' + (p + 1);
+      assign.appendChild(btn);
+    }
+    const none = document.createElement('button');
+    none.className = 'gp-player-btn' + (a < 0 ? ' active' : '');
+    none.dataset.slot = String(e.slot);
+    none.dataset.player = '-1';
+    none.textContent = '不控制';
+    assign.appendChild(none);
+    item.appendChild(assign);
+    // 实时输入测试提示
+    const live = document.createElement('div');
+    live.className = 'gp-live';
+    live.textContent = '按任意键 / 推动摇杆测试…';
+    item.appendChild(live);
+    listEl.appendChild(item);
+  });
+  listEl.querySelectorAll('.gp-player-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      setGpAssign(+btn.dataset.slot, +btn.dataset.player);
+      audio.ensure();
+      audio.tick();
+    });
+  });
+  updateGpLive();
+}
+
+function setGpAssign(slot, target) {
+  const prev = gpAssign[slot];
+  if (target >= 0 && target !== prev) {
+    // 目标角色已被另一只手柄占用 → 双方互换
+    for (const e of gpEntries) {
+      if (e.slot !== slot && gpAssign[e.slot] === target) {
+        gpAssign[e.slot] = (prev !== undefined ? prev : -1);
+      }
+    }
+  }
+  gpAssign[slot] = target;
+  saveGpAssign();
+  gpSig = '';
+  updateGpSummary();
+  renderGpList();
+}
+
+function resetGpAssign() {
+  for (const k in gpAssign) delete gpAssign[k];
+  gpSig = '';
+  refreshGamepads();
+  saveGpAssign();
+  if (gpScreenOpen) renderGpList();
+}
+
+function updateGpLive() {
+  if (!gpScreenOpen) return;
+  document.querySelectorAll('#gp-list .gp-item').forEach(item => {
+    const slot = +item.dataset.slot;
+    const e = gpEntries.find(x => x.slot === slot);
+    const liveEl = item.querySelector('.gp-live');
+    if (!e) return;
+    const gp = e.gp;
+    const pressed = [];
+    const btns = gp.buttons || [];
+    for (let i = 0; i < btns.length; i++) if (btns[i] && btns[i].pressed) pressed.push(i);
+    const axes = gp.axes || [];
+    let ax = axes[0] || 0, ay = axes[1] || 0;
+    if (e.profile.axesRot === 'L') { const t = ax; ax = ay; ay = -t; }
+    else if (e.profile.axesRot === 'R') { const t = ax; ax = -ay; ay = t; }
+    const active = pressed.length > 0 || Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3;
+    item.classList.toggle('active', active);
+    if (liveEl) {
+      let msg = '按任意键 / 推动摇杆测试…';
+      if (pressed.length) msg = `按键 ${pressed.map(i => '#' + i).join(' ')}`;
+      else if (Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3) msg = `摇杆 (${ax.toFixed(1)}, ${ay.toFixed(1)})`;
+      liveEl.textContent = active ? msg : '按任意键 / 推动摇杆测试…';
+    }
+  });
 }
 
 function onPress(idx = 0) {
@@ -899,6 +1186,8 @@ function startGame() {
   dom.screenStart.classList.add('hidden');
   dom.screenOver.classList.add('hidden');
   dom.screenPause.classList.add('hidden');
+  $('screen-gamepad').classList.add('hidden');
+  gpScreenOpen = false;
   dom.hud.classList.remove('hidden');
   if (isTouchDevice) {
     dom.touch.classList.remove('hidden');
@@ -962,6 +1251,8 @@ function gameOver() {
 }
 
 function togglePause() {
+  // 手柄连接界面打开时，P/Esc/手柄 +/- 先关闭该界面（不直接继续游戏）
+  if (gpScreenOpen) { closeGamepadScreen(); return; }
   if (GAME.state === 'playing') {
     GAME.state = 'paused';
     dom.screenPause.classList.remove('hidden');
@@ -981,6 +1272,8 @@ function backToMenu() {
   pickups.clear();
   dom.screenPause.classList.add('hidden');
   dom.screenOver.classList.add('hidden');
+  $('screen-gamepad').classList.add('hidden');
+  gpScreenOpen = false;
   dom.hud.classList.add('hidden');
   dom.touch.classList.add('hidden');
   document.getElementById('slot-ui').classList.add('hidden');
@@ -1137,6 +1430,25 @@ $('btn-mute').addEventListener('click', () => {
   audio.setMuted(m);
   $('btn-mute').textContent = m ? '🔇' : '🔊';
 });
+// 手柄连接界面（确认每个手柄控制的角色）
+$('btn-gp-menu').addEventListener('click', () => { audio.ensure(); audio.tick(); openGamepadScreen(); });
+$('btn-gp-pause').addEventListener('click', () => { audio.ensure(); audio.tick(); openGamepadScreen(); });
+$('btn-gp-done').addEventListener('click', () => { audio.ensure(); audio.tick(); closeGamepadScreen(); });
+$('btn-gp-refresh').addEventListener('click', () => {
+  gpSig = '';
+  refreshGamepads();
+  renderGpList();
+  audio.ensure();
+  audio.tick();
+});
+$('btn-gp-reset').addEventListener('click', () => {
+  resetGpAssign();
+  audio.ensure();
+  audio.tick();
+});
+// 连接/断开时立即刷新（即使浏览器 event 早于 getGamepads 更新，下一帧也会兜底）
+window.addEventListener('gamepadconnected', () => { gpSig = ''; refreshGamepads(); });
+window.addEventListener('gamepaddisconnected', () => { gpSig = ''; refreshGamepads(); });
 
 // ================= 触屏控制 =================
 if (isTouchDevice) {
@@ -1426,6 +1738,8 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
+  // 手柄系统：刷新连接/角色分配 + 菜单键(+/−)边沿 + 连接界面实时输入
+  refreshGamepads();
 
   // hit-stop：拔中瞬间冻结 60ms，增强打击感
   let effDt = dt;
@@ -1548,4 +1862,17 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
     give: () => { cork.carrier = 0; dom.cork.classList.remove('hidden'); },
     state: () => ({ carried: cork.carrier >= 0, carrier: cork.carrier, ground: !!cork.ground, flying: cork.flying.length,
       open: moles.openBurrowCount(), plugged: moles.pluggedCount() }),
+  },
+  gpDebug: {
+    state: () => ({
+      assigned: gpEntries.map(e => ({
+        slot: e.slot, player: gpAssign[e.slot], kind: e.info.kind, side: e.info.side,
+        label: e.info.label, badge: e.info.badge,
+      })),
+      screenOpen: gpScreenOpen,
+    }),
+    assign: (slot, player) => setGpAssign(slot, player),
+    reset: resetGpAssign,
+    open: openGamepadScreen,
+    close: closeGamepadScreen,
   } };

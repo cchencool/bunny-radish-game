@@ -84,8 +84,12 @@
           <p>🪵 捡<b>塞子</b>去塞鼹鼠洞，洞就出不来鼹鼠（至少留 2 个洞，塞多了鼹鼠会推出来）</p>
           <p>💧 收集 <b>水滴</b> 让全场成熟，⭐ <b>化肥</b> 翻倍，⏰ <b>时钟</b> +8秒；拔萝卜也回时间，手速快就能一直玩下去!</p>
           <p>👥 <b>多人模式（2-4 人）</b>：P1 = WASD+空格 · P2 = 方向键+Enter · P3 = TFGH+R · P4 = IJKL+O；协作共享总分，对战各算各的比总分</p>
-          <p>🎮 <b>手柄</b>（Switch Joy-Con 兼容）：左摇杆/十字键移动，A/B/SL/SR 拔萝卜，-/+/截屏丢弃；按连接顺序对应 P1-P4</p>
+          <p>🎮 <b>手柄</b>（Switch Joy-Con 单只横持 / Switch Pro）：摇杆移动，A/B/SL/SR 等拔萝卜，按下摇杆丢弃，<b>+ / -</b> 唤出暂停菜单；多只手柄各自控制一名角色，可在「手柄连接」确认</p>
           <p>⏱️ 限时挑战，看你们能拔多少！</p>
+        </div>
+        <div class="gp-box">
+          <button id="btn-gp-menu" class="gp-open-btn">🎮 手柄连接 / 确认角色 <span class="gp-count zero" id="gp-count-badge">0</span></button>
+          <p class="gp-summary" id="gp-summary">未检测到手柄</p>
         </div>
         </div>
         <div class="col-right">
@@ -211,7 +215,26 @@
       <div class="card">
         <h1>暂停中</h1>
         <button id="btn-resume" class="btn-big">继续 ▶</button>
+        <button id="btn-gp-pause" class="btn-ghost">🎮 手柄连接</button>
         <button id="btn-quit" class="btn-ghost">返回主菜单</button>
+        <p class="tip">手柄 + / - 按钮也可继续游戏</p>
+      </div>
+    </div>
+
+    <!-- 手柄连接界面 -->
+    <div id="screen-gamepad" class="screen hidden">
+      <div class="card gp-card">
+        <div class="title-bunny gp-title">🎮</div>
+        <h1>手柄连接</h1>
+        <p class="subtitle">确认每个手柄控制的角色 · Joy-Con 单只横持</p>
+        <div id="gp-list" class="gp-list"></div>
+        <div id="gp-empty" class="gp-empty">未检测到手柄<br>请先通过蓝牙 / USB 连接 Joy-Con 或 Switch Pro 手柄，再点「重新检测」</div>
+        <p class="tip">按手柄任意键可高亮对应卡片；游戏内按 <b>+</b> / <b>-</b> 可暂停 / 唤出菜单</p>
+        <div class="gp-tools">
+          <button id="btn-gp-refresh" class="gp-tool-btn">🔄 重新检测</button>
+          <button id="btn-gp-reset" class="gp-tool-btn">↩ 重置分配</button>
+        </div>
+        <button id="btn-gp-done" class="btn-big">完成 ✅</button>
       </div>
     </div>
 
