@@ -1679,10 +1679,10 @@ try {
   const gp22Count = await page.evaluate(() => window.__GAME__.players.length);
   if (gp22Count !== 3) throw new Error(`应进入 3 人游戏: ${gp22Count}`);
   const gp22P0 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
-  // 左半 Joy-Con：合并款原始左摇杆 axes[0] → 只移动 P1
-  await page.evaluate(() => { window.__pair.axes[0] = -1; });
+  // 左半 Joy-Con 横持：原始左摇杆 Y 轴(axes[1]) 对应屏幕左右（x=原Y）→ 只移动 P1
+  await page.evaluate(() => { window.__pair.axes[1] = -1; });
   await sleep(380);
-  await page.evaluate(() => { window.__pair.axes[0] = 0; });
+  await page.evaluate(() => { window.__pair.axes[1] = 0; });
   await sleep(80);
   const gp22P1 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
   if (gp22P0[0].x - gp22P1[0].x < 0.3) {
@@ -1691,10 +1691,10 @@ try {
   if (Math.abs(gp22P1[1].x - gp22P0[1].x) > 0.05 || Math.abs(gp22P1[2].x - gp22P0[2].x) > 0.05) {
     throw new Error(`左半 Joy-Con 不应移动 P2/P3: ${JSON.stringify([gp22P0, gp22P1])}`);
   }
-  // 右半 Joy-Con：合并款原始右摇杆 axes[2] → 只移动 P2（向右）
-  await page.evaluate(() => { window.__pair.axes[2] = 1; });
+  // 右半 Joy-Con 横持：原始右摇杆 Y 轴(axes[3]) 对应屏幕左右（x=-原Y）→ 只移动 P2（向右）
+  await page.evaluate(() => { window.__pair.axes[3] = -1; });
   await sleep(380);
-  await page.evaluate(() => { window.__pair.axes[2] = 0; });
+  await page.evaluate(() => { window.__pair.axes[3] = 0; });
   await sleep(80);
   const gp22P2 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
   if (gp22P2[1].x - gp22P1[1].x < 0.3) {
@@ -1716,6 +1716,204 @@ try {
     throw new Error(`Pro 手柄不应移动 P1/P2: ${JSON.stringify([gp22P2, gp22P3])}`);
   }
   console.log('   ✓ Joy-Con 合并款虚拟拆分左右独立手柄 + 中途接入 Pro 热插拔提示 → 3 人协作、三手柄各控一名角色');
+
+  // ㉓ 合并款 Joy-Con 横持映射：方向按钮同样控方向（横持旋转）、肩键用于拔萝卜、方向键不再触发拔取
+  const gp23Reset = async () => {
+    await page.evaluate(() => {
+      const G = window.__GAME__;
+      G.players[0].bunny.group.position.set(-8, 0, -2);
+      G.players[1].bunny.group.position.set(8, 0, 2);
+      window.__pair.axes = [0, 0, 0, 0];
+      for (const k of window.__pair.buttons) k.pressed = false;
+    });
+    await sleep(80);
+  };
+  const gp23Read = () => page.evaluate(() => window.__GAME__.players.slice(0, 2).map(p => ({
+    x: p.bunny.group.position.x, z: p.bunny.group.position.z,
+  })));
+  const gp23Tap = async (btn, ms = 230) => {
+    await page.evaluate(i => { window.__pair.buttons[i].pressed = true; }, btn);
+    await sleep(ms);
+    await page.evaluate(i => { window.__pair.buttons[i].pressed = false; }, btn);
+    await sleep(70);
+  };
+  const gp23Expect = [
+    { half: 'L', btn: 12, dx: -1, dz: 0, name: '左' },
+    { half: 'L', btn: 13, dx: 1, dz: 0, name: '右' },
+    { half: 'L', btn: 14, dx: 0, dz: 1, name: '下' },
+    { half: 'L', btn: 15, dx: 0, dz: -1, name: '上' },
+    { half: 'R', btn: 0, dx: -1, dz: 0, name: '左' },
+    { half: 'R', btn: 1, dx: 0, dz: 1, name: '下' },
+    { half: 'R', btn: 2, dx: 0, dz: -1, name: '上' },
+    { half: 'R', btn: 3, dx: 1, dz: 0, name: '右' },
+  ];
+  for (const t of gp23Expect) {
+    await gp23Reset();
+    const before23 = await gp23Read();
+    await gp23Tap(t.btn);
+    const after23 = await gp23Read();
+    const pi = t.half === 'L' ? 0 : 1;
+    const oi = t.half === 'L' ? 1 : 0;
+    const ddx = after23[pi].x - before23[pi].x;
+    const ddz = after23[pi].z - before23[pi].z;
+    if (ddx * t.dx + ddz * t.dz < 0.35 || Math.hypot(ddx, ddz) < 0.35
+      || (t.dx !== 0 && Math.abs(ddz) > 0.2) || (t.dz !== 0 && Math.abs(ddx) > 0.2)) {
+      throw new Error(`Joy-Con 拆分${t.half} 半按钮 ${t.btn} 应朝屏幕${t.name}移动: ${JSON.stringify({ before23, after23, t })}`);
+    }
+    if (Math.hypot(after23[oi].x - before23[oi].x, after23[oi].z - before23[oi].z) > 0.08) {
+      throw new Error(`Joy-Con 拆分${t.half} 半按钮 ${t.btn} 不应影响另一名玩家: ${JSON.stringify({ before23, after23, t })}`);
+    }
+  }
+  // 方向按钮不应触发拔取；肩键 4(L/ZL) → P1、肩键 5(R/ZR) → P2 拔取
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.radishes[0];
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    window.__r23 = r;
+    window.__pair.axes = [0, 0, 0, 0];
+    for (const k of window.__pair.buttons) k.pressed = false;
+    G.players[0].bunny.group.position.set(r.data.x - 1.0, 0, r.data.z);
+    G.players[0].bunny.group.rotation.y = Math.PI / 2;
+  });
+  await sleep(110);
+  await gp23Tap(12, 140);
+  const gp23NoPull = await page.evaluate(() => ({ active: window.__GAME__.players[0].pull.active }));
+  if (gp23NoPull.active) throw new Error('Joy-Con 方向键不应触发拔取');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = window.__r23;
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    G.players[0].bunny.group.position.set(r.data.x - 1.0, 0, r.data.z);
+    window.__pair.buttons[4].pressed = true;
+  });
+  await sleep(150);
+  const gp23PullL = await page.evaluate(() => {
+    const p = window.__GAME__.players[0];
+    return { active: p.pull.active, same: p.pull.radish === window.__r23, auto: p.autoPull };
+  });
+  await page.evaluate(() => { window.__pair.buttons[4].pressed = false; });
+  await sleep(80);
+  if (!gp23PullL.active || !gp23PullL.same || gp23PullL.auto) {
+    throw new Error(`左半肩键 4（L/ZL）应触发 P1 手动拔取: ${JSON.stringify(gp23PullL)}`);
+  }
+  await gp23Tap(12, 130); // 反方向键取消拔取
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = window.__r23;
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    for (const k of window.__pair.buttons) k.pressed = false;
+    G.players[0].bunny.group.position.set(-8, 0, -2);
+    G.players[1].bunny.group.position.set(r.data.x + 1.0, 0, r.data.z);
+  });
+  await sleep(110);
+  await page.evaluate(() => { window.__pair.buttons[5].pressed = true; });
+  await sleep(150);
+  const gp23PullR = await page.evaluate(() => {
+    const p = window.__GAME__.players[1];
+    return { active: p.pull.active, same: p.pull.radish === window.__r23 };
+  });
+  await page.evaluate(() => { window.__pair.buttons[5].pressed = false; });
+  await sleep(80);
+  if (!gp23PullR.active || !gp23PullR.same) {
+    throw new Error(`右半肩键 5（R/ZR）应触发 P2 拔取: ${JSON.stringify(gp23PullR)}`);
+  }
+  await gp23Tap(1, 130); // 右半方向键 1（屏幕下）取消拔取
+  await page.evaluate(() => { for (const k of window.__pair.buttons) k.pressed = false; window.__pair.axes = [0, 0, 0, 0]; });
+  console.log('   ✓ Joy-Con 合并款横持映射：按钮 12/13/14/15 与 0/1/2/3 控制方向、肩键 4/5 拔萝卜、方向键不触发拔取');
+
+  // ㉔ 主菜单「自动开拔」选项：默认关闭；开启后正面贴近成熟萝卜自动开拔（背对不触发），长按模式自动蓄力
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(200);
+  const gp24Init = await page.evaluate(() => ({
+    auto: window.__GAME__.getAutoPull(),
+    active: document.querySelector('.autopull-btn.active')?.dataset.auto || '',
+    title: document.getElementById('autopull-row').title,
+  }));
+  if (gp24Init.auto || gp24Init.active !== '0' || !gp24Init.title.includes('已关闭')) {
+    throw new Error(`自动开拔选项默认应关闭: ${JSON.stringify(gp24Init)}`);
+  }
+  const gp24Setup = async (facing) => page.evaluate((facing) => {
+    const G = window.__GAME__;
+    const r = G.radishes.reduce((a, b) => (a.data.type.presses <= b.data.type.presses ? a : b));
+    r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
+    window.__autoRad = r;
+    const pl = G.players[0];
+    const px = r.data.x - 1.05, pz = r.data.z;
+    pl.bunny.group.position.set(px, 0, pz);
+    pl.bunny.group.rotation.y = facing
+      ? Math.atan2(r.data.x - px, r.data.z - pz)
+      : Math.atan2(px - r.data.x, pz - r.data.z);
+  }, facing);
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  await gp24Setup(true);
+  await sleep(330);
+  const gp24Off = await page.evaluate(() => ({ active: window.__GAME__.players[0].pull.active }));
+  if (gp24Off.active) throw new Error('自动开拔关闭时正面贴近不应自动开拔');
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(200);
+  await page.click('.autopull-btn[data-auto="1"]');
+  await sleep(120);
+  const gp24On = await page.evaluate(() => ({
+    auto: window.__GAME__.getAutoPull(),
+    active: document.querySelector('.autopull-btn.active')?.dataset.auto || '',
+    stored: localStorage.getItem('bunnyRadishAutoPull'),
+    title: document.getElementById('autopull-row').title,
+  }));
+  if (!gp24On.auto || gp24On.active !== '1' || gp24On.stored !== '1' || !gp24On.title.includes('自动开拔')) {
+    throw new Error(`自动开拔选项应可开启并写入本地记忆: ${JSON.stringify(gp24On)}`);
+  }
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  // 背对成熟萝卜：不自动开拔
+  await gp24Setup(false);
+  await sleep(330);
+  const gp24Back = await page.evaluate(() => ({ active: window.__GAME__.players[0].pull.active }));
+  if (gp24Back.active) throw new Error('背对成熟萝卜不应自动开拔');
+  // 转到正面贴近：自动开拔并自动完成（连点模式基础进度，无需按键）
+  await gp24Setup(true);
+  await sleep(300);
+  const gp24Start = await page.evaluate(() => {
+    const p = window.__GAME__.players[0];
+    return {
+      active: p.pull.active, auto: p.autoPull, same: p.pull.radish === window.__autoRad,
+      label: document.getElementById('pull-label').textContent,
+    };
+  });
+  if (!gp24Start.active || !gp24Start.auto || !gp24Start.same || !gp24Start.label.includes('自动')) {
+    throw new Error(`正面贴近成熟萝卜应自动开拔: ${JSON.stringify(gp24Start)}`);
+  }
+  await sleep(2400);
+  const gp24Done = await page.evaluate(() => {
+    const p = window.__GAME__.players[0];
+    return { active: p.pull.active, auto: p.autoPull, score: p.score, pulls: p.pulls };
+  });
+  if (gp24Done.active || gp24Done.auto || gp24Done.pulls < 1 || gp24Done.score < 10) {
+    throw new Error(`自动开拔应无需按键自动完成并得分: ${JSON.stringify(gp24Done)}`);
+  }
+  // 长按蓄力模式：自动开拔视为按住，无按键也持续蓄力
+  await page.evaluate(() => window.__GAME__.setPullMode('hold'));
+  await sleep(80);
+  await gp24Setup(true);
+  await sleep(1000);
+  const gp24Hold = await page.evaluate(() => {
+    const p = window.__GAME__.players[0];
+    return { active: p.pull.active, auto: p.autoPull, progress: p.pull.progress };
+  });
+  if (!gp24Hold.active || !gp24Hold.auto || gp24Hold.progress <= 0.2) {
+    throw new Error(`长按蓄力模式自动开拔应自动蓄力: ${JSON.stringify(gp24Hold)}`);
+  }
+  await page.evaluate(() => {
+    window.__GAME__.backToMenu();
+    window.__GAME__.setPullMode('mash');
+    window.__GAME__.setAutoPull(false);
+  });
+  await sleep(120);
+  console.log('   ✓ 自动开拔选项：默认关闭 / 开启记忆 / 正面贴近自动开拔并完成 / 背对不触发 / 长按模式自动蓄力');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

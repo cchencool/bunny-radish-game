@@ -163,13 +163,13 @@ body {
 /* ---------- 选项按钮组（难度/方式/模式/人数） ---------- */
 .diff-label { font-size: 14px; font-weight: 900; color: #8a7460; margin-bottom: 8px; letter-spacing: 2px; }
 .diff-row { display: flex; gap: 10px; margin-bottom: 6px; }
-.diff-btn, .mode-btn, .style-btn, .p-btn, .count-btn {
+.diff-btn, .mode-btn, .autopull-btn, .style-btn, .p-btn, .count-btn {
   flex: 1; padding: 10px 4px; font-size: 16px; font-weight: 900; color: #8a7460; font-family: inherit;
   background: #fff; border: 3px solid var(--ink); border-radius: 14px; cursor: pointer;
   box-shadow: 0 4px 0 rgba(43,35,32,.45); transition: all .12s;
 }
-.diff-btn:hover, .mode-btn:hover, .style-btn:hover, .p-btn:hover, .count-btn:hover { transform: translateY(-2px); background: var(--paper2); }
-.diff-btn.active, .mode-btn.active, .style-btn.active, .p-btn.active, .count-btn.active {
+.diff-btn:hover, .mode-btn:hover, .autopull-btn:hover, .style-btn:hover, .p-btn:hover, .count-btn:hover { transform: translateY(-2px); background: var(--paper2); }
+.diff-btn.active, .mode-btn.active, .autopull-btn.active, .style-btn.active, .p-btn.active, .count-btn.active {
   color: #fff; background: linear-gradient(180deg, #ffa04d, var(--carrot-deep));
   box-shadow: 0 4px 0 var(--ink); text-shadow: 1px 1px 0 rgba(43,35,32,.4);
 }

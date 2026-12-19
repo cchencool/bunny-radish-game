@@ -84,14 +84,14 @@
         <div class="col-left">
         <div class="rules">
           <p>🕹️ <b>WASD / 方向键</b> 移动小兔（手机用虚拟摇杆）</p>
-          <p>💪 靠近成熟的大萝卜（头顶有 <b>!</b> 标记），按提示 <b>连点或长按空格</b> 把它拔出来（手机用「拔!」按钮）</p>
+          <p>💪 靠近成熟的大萝卜（头顶有 <b>!</b> 标记），按提示 <b>连点或长按空格</b> 把它拔出来（手机用「拔!」按钮；主菜单可开启「正面贴近自动开拔」）</p>
           <p>🔥 连续快速拔萝卜触发 <b>连击加分</b></p>
           <p>🐹 小心 <b>鼹鼠小偷</b>！它拔萝卜时碰它可以把它吓跑，抢回萝卜还有奖励</p>
           <p>🥕 菜园里还混种了 <b>胡萝卜</b> 和 <b>卷心菜</b>，分值更高</p>
           <p>🪵 捡<b>塞子</b>去塞鼹鼠洞，洞就出不来鼹鼠（至少留 2 个洞，塞多了鼹鼠会推出来）</p>
           <p>💧 收集 <b>水滴</b> 让全场成熟，⭐ <b>化肥</b> 翻倍，⏰ <b>时钟</b> +8秒；拔萝卜也回时间，手速快就能一直玩下去!</p>
           <p>👥 <b>多人模式（2-4 人）</b>：P1 = WASD+空格 · P2 = 方向键+Enter · P3 = TFGH+R · P4 = IJKL+O；协作共享总分，对战各算各的比总分</p>
-          <p>🎮 <b>手柄</b>（Switch Joy-Con 单只横持 / Switch Pro）：摇杆移动，A/B/SL/SR 等拔萝卜，按下摇杆丢弃，<b>+ / -</b> 唤出菜单；<b>P1 手柄可操作菜单</b>（摇杆/十字键选择，拔取键确认，摇杆按下返回）；左右 Joy-Con 各自独立，可在「手柄连接」分别设为 P1/P2/P3/P4</p>
+          <p>🎮 <b>手柄</b>（Switch Joy-Con 单只横持 / Switch Pro）：摇杆与 Joy-Con 横持方向键/ABXY 移动，肩键（Pro 的 A/B/L/R）拔萝卜，按下摇杆丢弃，<b>+ / -</b> 唤出菜单；<b>P1 手柄可操作菜单</b>（摇杆/十字键选择，拔取键确认，摇杆按下返回）；左右 Joy-Con 各自独立，可在「手柄连接」分别设为 P1/P2/P3/P4</p>
           <p>⏱️ 限时挑战，看你们能拔多少！</p>
         </div>
         <div class="gp-box">
@@ -204,6 +204,10 @@
             <button class="mode-btn" data-mode="hold">✊ 长按蓄力</button>
           </div>
           <p class="diff-desc" id="mode-desc"></p>
+          <div class="diff-row" id="autopull-row" title="开启后正面贴近成熟萝卜自动开始拔取（推方向朝萝卜保持，反向/侧向移动取消）">
+            <button class="autopull-btn" data-auto="0">🖐 手动拔取</button>
+            <button class="autopull-btn" data-auto="1">✨ 正面贴近自动开拔</button>
+          </div>
           <div class="diff-label">选择难度</div>
           <div class="diff-row" id="diff-row">
             <button class="diff-btn" data-diff="easy">🌱 简单</button>
@@ -249,7 +253,7 @@
           <div id="gp-confirm-list" class="gp-list"></div>
           <div id="gp-empty" class="gp-empty">未检测到手柄<br>请先通过蓝牙 / USB 连接 Joy-Con 或 Switch Pro 手柄，再点「重新检测」<br>（部分浏览器需先按一下手柄按键唤醒）</div>
           <p id="gp-merge-note" class="gp-merge-note" hidden></p>
-          <p class="tip">按手柄任意键 / 推动摇杆，确认对应的手柄卡片；Joy-Con 请单只横持使用；若浏览器把两只 Joy-Con 合并成「Joy-Con 组合」，会自动拆分为左右两只独立手柄</p>
+          <p class="tip">按手柄任意键 / 推动摇杆，确认对应的手柄卡片；Joy-Con 请单只横持使用（方向键/ABXY 按横持方向移动、肩键拔萝卜）；若浏览器把两只 Joy-Con 合并成「Joy-Con 组合」，会自动拆分为左右两只独立手柄</p>
           <p class="tip">没看到某只手柄？先按一下它的按键唤醒浏览器；连接新柄后本界面会自动刷新。Switch Pro 仍不出现时，请确认没有同时连着开机的 Switch 主机（会抢回连接），并优先使用 Chrome 浏览器</p>
           <p id="gp-diag" class="gp-diag"></p>
           <div class="gp-tools">

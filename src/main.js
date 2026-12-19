@@ -294,6 +294,7 @@ let DIFF = DIFFICULTIES[diffKey];
 // 拔萝卜方式: mash=快速连点 | hold=长按蓄力
 let pullMode = localStorage.getItem('bunnyRadishPullMode');
 if (pullMode !== 'mash' && pullMode !== 'hold') pullMode = 'mash';
+let autoPull = localStorage.getItem('bunnyRadishAutoPull') === '1'; // 正面贴近成熟萝卜自动开拔
 let pullTouchHold = false; // 手机按钮按住状态
 let holdSoundTimer = 0;
 
@@ -336,6 +337,8 @@ function makePlayer(idx) {
     combo: 0, comboTimer: 0, maxCombo: 0,
     pull: makePull(),
     pressTimes: [],
+    autoPull: false, // 当前拔取是否由「自动开拔」触发（长按模式自动蓄力）
+    autoCd: 0, // 自动开拔冷却，避免刚取消/失败后立刻重新触发
     spin: 0,
     moving: false,
     slots: [null, null], // 装备格：最多 2 件道具
@@ -538,14 +541,33 @@ function profileFor(info, gp) {
   // mapping 为空（非标准映射，如部分 Safari/Firefox）时才由游戏自行按左右旋转。
   const standard = String((gp && gp.mapping) || '') === 'standard';
   if (info.kind === 'joycon') {
+    if (standard) {
+      // 浏览器已做横持重映射的单只 Joy-Con：
+      // 摇杆直接是标准左摇杆；面板/方向按钮 0-3 已旋转成菱形（0 下 / 1 右 / 2 左 / 3 上），
+      // 同样可用于方向控制；肩键（SL/SR→4/5、ZL/ZR→6/7、L/R→8）用于拔萝卜。
+      return {
+        axesRot: 'none',
+        pullBtns: [4, 5, 6, 7, 8],
+        dropBtns: [10, 11],
+        dpad: false,
+        dirMap: [
+          { b: 0, x: 0, z: 1 },  // 下
+          { b: 1, x: 1, z: 0 },  // 右
+          { b: 2, x: -1, z: 0 }, // 左
+          { b: 3, x: 0, z: -1 }, // 上
+        ],
+        // 标准映射下单只 Joy-Con 的 8 号键是 L/R 肩键（会误触暂停），菜单键只认 9（-/+）
+        menuBtns: [9],
+        standard,
+      };
+    }
     return {
-      axesRot: standard ? 'none' : (info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none'),
-      // 单只 Joy-Con 无十字键：面板/肩键/扳机/SL·SR 位置都作拔取键
+      axesRot: info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none',
+      // 非标准映射：面板/肩键/扳机/SL·SR 位置都作拔取键
       pullBtns: [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15],
       dropBtns: [10, 11],
       dpad: false,
-      // 标准映射下单只 Joy-Con 的 8 号键是 L/R 肩键（会误触暂停），菜单键只认 9（-/+）
-      menuBtns: standard ? [9] : [8, 9],
+      menuBtns: [8, 9],
       standard,
     };
   }
@@ -592,8 +614,8 @@ function gpRawText(e) {
   let rot;
   if (e.virtualHalf) {
     rot = e.virtualHalf === 'L'
-      ? '组合拆分·左半(左摇杆+十字键)'
-      : '组合拆分·右半(右摇杆+ABXY)';
+      ? '组合拆分·左半(横持映射:摇杆+方向键 / 肩键拔)'
+      : '组合拆分·右半(横持映射:摇杆+ABXY方向 / 肩键拔)';
   } else if (e.profile.axesRot !== 'none') {
     rot = `游戏旋转 ${e.profile.axesRot}`;
   } else if (e.info.kind === 'joycon' && e.profile.standard) {
@@ -611,10 +633,12 @@ function gpRawText(e) {
 // 这样即使浏览器合并上报，两只 Joy-Con 也能各自控制一名角色，并可再与 Pro 手柄同时使用。
 function gpSplitButtons(rawGp, half) {
   const rawBtns = rawGp.buttons || [];
+  // 左半独占：L/ZL(4,6)、−(8)、L3(10)、方向键(12-15)、SL/SR(18,19)
+  // 右半独占：ABXY(0-3)、R/ZR(5,7)、+(9)、R3(11)、SL/SR(20,21)
   const owned = half === 'L'
-    ? new Set([4, 6, 10, 12, 13, 14, 15, 8])
-    : new Set([0, 1, 2, 3, 5, 7, 11, 9]);
-  const len = Math.max(rawBtns.length, 17);
+    ? new Set([4, 6, 8, 10, 12, 13, 14, 15, 18, 19])
+    : new Set([0, 1, 2, 3, 5, 7, 9, 11, 20, 21]);
+  const len = Math.max(rawBtns.length, 22);
   const arr = [];
   for (let i = 0; i < len; i++) {
     const pressed = owned.has(i) && !!(rawBtns[i] && rawBtns[i].pressed);
@@ -643,12 +667,30 @@ function makeSplitJoycon(pairEntry, half) {
     label: `Joy-Con (${half})`,
     badge: `组合拆分 · 横持${half === 'L' ? '左' : '右'} Joy-Con`,
   };
+  const isL = half === 'L';
+  // 按「单只 Joy-Con 横持」映射：
+  // 左半（逆时针 90°）：摇杆 x=原Y, y=-原X；方向键 12/13/14/15（物理上/下/左/右）→ 屏幕 左/右/下/上；
+  // 右半（顺时针 90°）：摇杆 x=-原Y, y=原X；ABXY 0/1/2/3（物理下/右/左/上）→ 屏幕 左/下/上/右；
+  // 肩键（L/ZL、R/ZR 以及 SL/SR）用于拔萝卜，方向按钮仅用于方向控制。
   const profile = {
-    axesRot: 'none',
-    pullBtns: half === 'L' ? [4, 6, 12, 13, 14, 15] : [0, 1, 2, 3, 5, 7],
-    dropBtns: half === 'L' ? [10] : [11],
-    dpad: half === 'L',
-    menuBtns: [half === 'L' ? 8 : 9],
+    axesRot: isL ? 'L' : 'R',
+    pullBtns: isL ? [4, 6, 18, 19] : [5, 7, 20, 21],
+    dropBtns: [isL ? 10 : 11],
+    dpad: false,
+    dirMap: isL
+      ? [
+        { b: 12, x: -1, z: 0 }, // 物理上 → 屏幕左
+        { b: 13, x: 1, z: 0 },  // 物理下 → 屏幕右
+        { b: 14, x: 0, z: 1 },  // 物理左 → 屏幕下
+        { b: 15, x: 0, z: -1 }, // 物理右 → 屏幕上
+      ]
+      : [
+        { b: 0, x: -1, z: 0 },  // 物理下(B) → 屏幕左
+        { b: 1, x: 0, z: 1 },   // 物理右(A) → 屏幕下
+        { b: 2, x: 0, z: -1 },  // 物理左(Y) → 屏幕上
+        { b: 3, x: 1, z: 0 },   // 物理上(X) → 屏幕右
+      ],
+    menuBtns: [isL ? 8 : 9],
     standard: true,
     splitHalf: half,
   };
@@ -852,6 +894,11 @@ function readGamepad(pl) {
     if (b(13)) out.z += 1;
     if (b(14)) out.x -= 1;
     if (b(15)) out.x += 1;
+  }
+  if (prof.dirMap) {
+    for (const d of prof.dirMap) {
+      if (b(d.b)) { out.x += d.x; out.z += d.z; }
+    }
   }
   // 拔取：边沿触发 onPress（连点模式逐次计），hold 模式另查按住状态
   st.pullNow = prof.pullBtns.some(b);
@@ -1305,8 +1352,15 @@ function moveGpFocus(root, dir) {
 function gpMenuDir(entry) {
   const prof = entry.profile;
   const gp = entry.gp;
+  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  if (prof.dirMap) {
+    for (const d of prof.dirMap) {
+      if (!b(d.b)) continue;
+      if (Math.abs(d.x) >= Math.abs(d.z)) return d.x < 0 ? 'left' : 'right';
+      return d.z < 0 ? 'up' : 'down';
+    }
+  }
   if (prof.dpad) {
-    const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
     if (b(12)) return 'up';
     if (b(13)) return 'down';
     if (b(14)) return 'left';
@@ -1431,6 +1485,32 @@ function findNearRipeRadish(pl, range = 1.8) {
   return best;
 }
 
+// 自动开拔：正面贴近成熟萝卜时返回目标（距离更近，且要求兔子正面朝向萝卜；
+// 移动中则要求移动方向也朝向萝卜，避免路过擦边自动开拔）
+const AUTO_PULL_RANGE = 1.5;
+const AUTO_PULL_FACE_DOT = 0.45;
+function findAutoPullRadish(pl, moving, md) {
+  const b = pl.bunny;
+  const p = b.group.position;
+  const fx = Math.sin(b.group.rotation.y), fz = Math.cos(b.group.rotation.y);
+  const ml = Math.hypot(md.x, md.z);
+  let best = null, bestD = AUTO_PULL_RANGE;
+  for (const rad of radishes) {
+    if (rad.data.state !== 'ripe') continue;
+    const dx = rad.data.x - p.x, dz = rad.data.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > bestD || d < 1e-4) continue;
+    const face = (dx * fx + dz * fz) / d;
+    if (face < AUTO_PULL_FACE_DOT) continue;
+    if (moving) {
+      const toward = (dx * md.x + dz * md.z) / (d * ml);
+      if (toward < 0.35) continue;
+    }
+    bestD = d; best = rad;
+  }
+  return best;
+}
+
 // 每名玩家一套拔取 UI（P2-P4 依次叠放）
 const pullUIs = [
   { wrap: dom.pullUI, label: dom.pullLabel, bar: dom.pullBar, name: dom.pullName },
@@ -1456,7 +1536,9 @@ function startPull(pl, rad) {
   ui.wrap.classList.remove('hidden');
   if (ui.name) ui.name.textContent = `${rad.data.type.name} · ${rad.data.type.score}分`;
   const keyName = ['空格', 'Enter', 'R', 'O'][pl.idx] || '空格';
-  if (pullMode === 'hold') {
+  if (pl.autoPull) {
+    ui.label.textContent = '✨ 自动开拔中…';
+  } else if (pullMode === 'hold') {
     ui.label.textContent = isTouchDevice && pl.idx === 0 ? '按住「拔!」按钮蓄力!' : `按住 ${keyName} 蓄力拔萝卜!`;
   } else {
     ui.label.textContent = isTouchDevice && pl.idx === 0 ? '狂点「拔!」按钮!' : `狂按 ${keyName} 拔萝卜!`;
@@ -1467,6 +1549,9 @@ function startPull(pl, rad) {
 function endPull(pl = players[0]) {
   if (!pl) return;
   const P = pl.pull;
+  const wasAuto = !!pl.autoPull;
+  pl.autoPull = false;
+  if (wasAuto) pl.autoCd = 0.6;
   P.active = false;
   if (pl.idx === 0) pullTouchHold = false;
   if (P.radish && P.radish.data.state === 'pulling') {
@@ -2015,6 +2100,24 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
 });
 refreshModeUI();
 
+// 自动开拔开关（主菜单选项，本地记忆）
+function refreshAutoPullUI() {
+  document.querySelectorAll('.autopull-btn').forEach(b => b.classList.toggle('active', b.dataset.auto === (autoPull ? '1' : '0')));
+  $('autopull-row').title = autoPull
+    ? '已开启：正面贴近成熟萝卜自动开拔；推方向朝萝卜可保持，反向/侧向移动取消'
+    : '已关闭：按拔取键 / 手柄肩键开始拔萝卜';
+}
+document.querySelectorAll('.autopull-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    autoPull = btn.dataset.auto === '1';
+    localStorage.setItem('bunnyRadishAutoPull', autoPull ? '1' : '0');
+    refreshAutoPullUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+refreshAutoPullUI();
+
 // 小兔形象选择（P1-P4 各自独立）
 const STYLE_DESCS = {
   classic: '最初的小白兔，圆润朴素',
@@ -2285,10 +2388,21 @@ function updatePlaying(dt) {
   // --- 移动 & 拔萝卜（按玩家独立结算） ---
   for (const pl of players) {
     const b = pl.bunny;
+    const P = pl.pull;
     const md = readMoveDir(pl);
-    // 拔萝卜过程中按任意移动键 → 取消拔萝卜（萝卜保持成熟可再拔），立即恢复移动
-    if (pl.pull.active && (md.x !== 0 || md.z !== 0)) endPull(pl);
-    const moving = md.x !== 0 || md.z !== 0;
+    const hasMoveInput = md.x !== 0 || md.z !== 0;
+    // 自动开拔中仍朝萝卜方向推方向 → 保持拔取并停下；改向/离开才取消
+    let autoKeep = false;
+    if (P.active && pl.autoPull && autoPull && hasMoveInput && P.radish) {
+      const rdx = P.radish.data.x - b.group.position.x;
+      const rdz = P.radish.data.z - b.group.position.z;
+      const rl = Math.hypot(rdx, rdz) || 1;
+      const ml = Math.hypot(md.x, md.z) || 1;
+      autoKeep = (md.x * rdx + md.z * rdz) / (rl * ml) > 0.2;
+    }
+    // 拔萝卜过程中按任意移动键 → 取消拔萝卜（萝卜保持成熟可再拔），自动开拔朝萝卜方向推进除外
+    if (P.active && hasMoveInput && !autoKeep) endPull(pl);
+    const moving = hasMoveInput && !autoKeep;
     pl.moving = moving;
     if (moving) {
       const len = Math.hypot(md.x, md.z);
@@ -2325,15 +2439,28 @@ function updatePlaying(dt) {
       updateSlotHud();
     }
 
+    // 自动开拔：选项开启时，正面贴近成熟萝卜且朝其移动/停稳 → 自动开始拔取
+    if (pl.autoCd > 0) pl.autoCd -= dt;
+    if (autoPull && !P.active && pl.autoCd <= 0) {
+      const rad = findAutoPullRadish(pl, moving, md);
+      if (rad) {
+        pl.autoPull = true;
+        startPull(pl, rad);
+        pl.moving = false;
+      }
+    } else if (!autoPull && pl.autoPull) {
+      pl.autoPull = false; // 关闭选项后停止自动蓄力
+    }
+
     // --- 拔萝卜 ---
-    const P = pl.pull;
     if (P.active) {
       P.timeLeft -= dt;
       if (pullMode === 'hold') {
-        // 长按蓄力：按住以均速上涨，松手缓慢回落（P1-P4 各认各的拔取键）
+        // 长按蓄力：按住以均速上涨，松手缓慢回落（P1-P4 各认各的拔取键；自动开拔视为按住）
         const held = HOLD_KEYS[pl.idx].some(c => keys[c])
           || (pl.idx === 0 && pullTouchHold)
-          || gpState[pl.idx].pullNow;
+          || gpState[pl.idx].pullNow
+          || (autoPull && pl.autoPull);
         const shovelMult = hasItem(pl, 'shovel') ? 1.7 : 1; // 铁锹
         if (held) {
           P.progress += (dt / P.holdTime) * shovelMult;
@@ -2580,6 +2707,8 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
   setPCount: n => { if ([2, 3, 4].includes(n)) { pCount = n; localStorage.setItem('bunnyRadishPCount', String(n)); resetPlayers(); refreshPUI(); } },
   backToMenu,
   setPullMode: m => { pullMode = m; refreshModeUI(); },
+  setAutoPull: v => { autoPull = !!v; refreshAutoPullUI(); },
+  getAutoPull: () => autoPull,
   setBunnyStyle: k => {
     if (!BUNNY_STYLES[k]) return;
     bunnyStyles[0] = k;
