@@ -14,6 +14,8 @@ const browser = await puppeteer.launch({
 const errors = [];
 try {
   const page = await browser.newPage();
+  // 默认屏蔽真实系统手柄，避免本机已连接的 Joy-Con/Pro 摇杆状态干扰前段键鼠测试；手柄用例会自行 stub
+  await page.evaluateOnNewDocument(() => { navigator.getGamepads = () => []; });
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
@@ -620,6 +622,12 @@ try {
   await sleep(250);
   slots = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
   if (slots[1] !== 'shoes') throw new Error(`跳跳鞋未入格: ${JSON.stringify(slots)}`);
+  // 装备格倒计时必须逐帧对齐实际剩余时间（不再因 0.2s 节流提前跳字/提前消失）
+  await page.evaluate(() => { window.__GAME__.players[0].slots[0].t = 1.02; });
+  await sleep(70);
+  const slotTimerText = await page.$eval('#slot-0-0', el => el.textContent);
+  if (!slotTimerText.includes('1')) throw new Error(`装备格倒计时未及时刷新: ${slotTimerText}`);
+  await page.evaluate(() => { window.__GAME__.players[0].slots[0].t = 10; });
   // 满槽：新道具留在地上不捡
   const beforeN = await page.evaluate(() => window.__GAME__.pickups.list.length);
   await page.evaluate(() => {

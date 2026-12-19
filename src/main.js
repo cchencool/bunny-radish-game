@@ -342,7 +342,7 @@ function makePlayer(idx) {
     spin: 0,
     moving: false,
     slots: [null, null], // 装备格：最多 2 件道具
-    hintT: 0, hudT: 0,
+    hintT: 0,
   };
 }
 function resetPlayers() {
@@ -2007,16 +2007,25 @@ const slotEls = [
 ];
 function hasItem(pl, key) { return pl.slots.some(s => s && s.key === key); }
 function updateSlotHud() {
-  for (let i = 2; i <= 4; i++) document.getElementById(`slot-row${i}`).hidden = players.length < i;
+  for (let i = 2; i <= 4; i++) {
+    const row = document.getElementById(`slot-row${i}`);
+    const hide = players.length < i;
+    if (row.hidden !== hide) row.hidden = hide;
+  }
   for (const pl of players) {
     for (let i = 0; i < 2; i++) {
       const el = slotEls[pl.idx][i];
       const s = pl.slots[i];
       if (s) {
         const meta = ITEM_META[s.key];
-        el.classList.add('filled');
-        el.innerHTML = `${meta.icon}<span class="t">${Math.ceil(s.t)}</span>`;
-      } else {
+        const html = `${meta.icon}<span class="t">${Math.ceil(s.t)}</span>`;
+        if (el._slotHtml !== html) {
+          el._slotHtml = html;
+          el.classList.add('filled');
+          el.innerHTML = html;
+        }
+      } else if (el._slotHtml !== '') {
+        el._slotHtml = '';
         el.classList.remove('filled');
         el.innerHTML = '';
       }
@@ -2515,6 +2524,7 @@ function updatePlaying(dt) {
   }
 
   // --- 移动 & 拔萝卜（按玩家独立结算） ---
+  let slotHudDirty = false;
   for (const pl of players) {
     const b = pl.bunny;
     const P = pl.pull;
@@ -2552,20 +2562,15 @@ function updatePlaying(dt) {
     }
     if (pl.spin > 0) pl.spin -= dt;
     resolveCollisions(b.group.position);
-    // 装备格倒计时（HUD 数字 0.2s 节流刷新）
+    // 装备格倒计时：每帧按实际剩余时间刷新 HUD（内部做文本缓存，仅在数字变化时写 DOM）
     pl.hintT -= dt;
-    pl.hudT -= dt;
-    let slotDirty = false;
     for (let i = 0; i < 2; i++) {
       const s = pl.slots[i];
       if (s) {
         s.t -= dt;
-        if (s.t <= 0) { pl.slots[i] = null; slotDirty = true; }
+        if (s.t <= 0) pl.slots[i] = null;
+        slotHudDirty = true;
       }
-    }
-    if (slotDirty || (pl.hudT <= 0 && pl.slots.some(s => s))) {
-      pl.hudT = 0.2;
-      updateSlotHud();
     }
 
     // 自动开拔：选项开启时，正面贴近成熟萝卜且朝其移动/停稳 → 自动开始拔取
@@ -2638,6 +2643,9 @@ function updatePlaying(dt) {
       }
     }
   }
+
+  // 装备格倒计时 HUD：仅在有道具或本帧刚过期时刷新，避免 0.2s 节流造成显示提前/滞后，也不空转 DOM
+  if (slotHudDirty) updateSlotHud();
 
   // --- 萝卜 ---
   for (const rad of radishes) rad.update(dt, elapsed);

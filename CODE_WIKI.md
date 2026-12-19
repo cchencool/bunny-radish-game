@@ -323,7 +323,7 @@ bunny-radish-game/
 
 **玩家基础设施**
 
-- `makePlayer(idx)`（L261）：每玩家独立状态对象——`score`/`pulls`（对战分）、`combo`/`comboTimer`/`maxCombo`、`pull`（拔取状态：`{active, radish, progress, timeLeft, holdTime}`）、`pressTimes`（连点节奏滑窗）、`slots[2]`（装备格）、`spin`（高连击旋转跳）、`hintT`/`hudT`（节流计时）。
+- `makePlayer(idx)`（L261）：每玩家独立状态对象——`score`/`pulls`（对战分）、`combo`/`comboTimer`/`maxCombo`、`pull`（拔取状态：`{active, radish, progress, timeLeft, holdTime}`）、`pressTimes`（连点节奏滑窗）、`slots[2]`（装备格）、`spin`（高连击旋转跳）、`hintT`（提示节流计时）；装备格倒计时 HUD 每帧按实际剩余时间刷新（文本缓存避免重复写 DOM）。
 - `resetPlayers()`：按 `pMode` + `pCount` 重建 `players` 数组（`'1'` → 1 人；`coop`/`vs` → `pCount` 人，2-4），应用各自形象与配色；`bunnyPool` 里非活跃玩家兔子隐藏。
 - `playerMid()`（L289）：玩家位置中点，供相机跟随、鼹鼠目标加权、保底钟使用。
 
