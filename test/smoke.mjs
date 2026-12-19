@@ -970,7 +970,7 @@ try {
   }
   await page.evaluate(() => { window.__jcR.axes[1] = 0; });
   await sleep(100);
-  // 两只 Joy-Con 各自独立拔取（左 Joy-Con 用肩键 4，右 Joy-Con 用面板键 0）
+  // 两只 Joy-Con 各自独立拔取（左 Joy-Con 用肩键 4，右 Joy-Con 用肩键 5；ABXY 只作方向键）
   await page.evaluate(() => {
     const G = window.__GAME__;
     const r = G.radishes[1];
@@ -994,16 +994,16 @@ try {
     const r = G.radishes[2];
     r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
     G.players[1].bunny.group.position.set(r.data.x, 0, r.data.z + 0.8);
-    window.__jcR.buttons[0].pressed = true;
+    window.__jcR.buttons[5].pressed = true;
   });
   await sleep(160);
   const gp17PullR = await page.evaluate(() => ({
     p1: window.__GAME__.players[1].pull.active,
     ui2: !document.getElementById('pull-ui2').classList.contains('hidden'),
   }));
-  await page.evaluate(() => { window.__jcR.buttons[0].pressed = false; });
+  await page.evaluate(() => { window.__jcR.buttons[5].pressed = false; });
   if (!gp17PullR.p1 || !gp17PullR.ui2) {
-    throw new Error(`右 Joy-Con 面板键应独立触发 P2 拔取: ${JSON.stringify(gp17PullR)}`);
+    throw new Error(`右 Joy-Con 肩键应独立触发 P2 拔取: ${JSON.stringify(gp17PullR)}`);
   }
   // 按方向键/移动取消两边拔取，避免影响后续
   await page.keyboard.down('KeyD'); await page.keyboard.down('ArrowRight');
@@ -1742,10 +1742,11 @@ try {
     { half: 'L', btn: 13, dx: 1, dz: 0, name: '右', label: '物理下' },
     { half: 'L', btn: 14, dx: 0, dz: 1, name: '下', label: '物理左' },
     { half: 'L', btn: 15, dx: 0, dz: -1, name: '上', label: '物理右' },
-    { half: 'R', btn: 0, dx: -1, dz: 0, name: '左', label: 'B' },
-    { half: 'R', btn: 1, dx: 0, dz: 1, name: '下', label: 'A' },
-    { half: 'R', btn: 2, dx: 0, dz: -1, name: '上', label: 'Y' },
-    { half: 'R', btn: 3, dx: 1, dz: 0, name: '右', label: 'X' },
+    // WebKit/GameController 标准映射（无任天堂产品号）：ABXY 索引为 A=0 / B=1 / X=2 / Y=3
+    { half: 'R', btn: 0, dx: 0, dz: 1, name: '下', label: 'A' },
+    { half: 'R', btn: 1, dx: -1, dz: 0, name: '左', label: 'B' },
+    { half: 'R', btn: 2, dx: 1, dz: 0, name: '右', label: 'X' },
+    { half: 'R', btn: 3, dx: 0, dz: -1, name: '上', label: 'Y' },
   ];
   for (const t of gp23Expect) {
     await gp23Reset();
@@ -2056,6 +2057,143 @@ try {
   await page.evaluate(() => window.__GAME__.backToMenu());
   await sleep(120);
   console.log('   ✓ 菜单导航：Joy-Con 方向键映射仅游戏中生效；L 下/R X 确认、L 上/R B 返回、L 右/R Y 上、L 左/R A 下（拆分+标准映射）');
+
+  // ㉖ WebKit/GameController 标准映射（id 无任天堂产品号）：ABXY 按标签 A=0/B=1/X=2/Y=3，未做横持重映射
+  // 拆分 R 与单只 R 均应为：游戏中 Y上 / A下 / B左 / X右；菜单中 X确认 / B返回 / Y上 / A下
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false })),
+    });
+    window.__gcPair = mk('Joy-Con (L/R) (STANDARD GAMEPAD)', 0);
+    navigator.getGamepads = () => [window.__gcPair, null, null, null];
+    G.gpDebug.reset();
+  });
+  await sleep(190);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.gpDebug.state().assigned.find(e => e.side === 'R' && e.split);
+    G.gpDebug.assign(r.slot, 0);
+  });
+  await sleep(120);
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  const tapGc26 = async (btn) => {
+    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = true; }, btn);
+    await sleep(100);
+    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = false; }, btn);
+    await sleep(120);
+  };
+  const openPause26 = async () => {
+    await page.keyboard.press('Escape');
+    await sleep(220);
+  };
+  await openPause26();
+  await tapGc26(0); // A → 菜单下
+  let gp26Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp26Focus !== 'btn-gp-pause') throw new Error(`WebKit 拆分 R 的 A 键应作为菜单「下」: ${gp26Focus}`);
+  await tapGc26(3); // Y → 菜单上
+  gp26Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp26Focus !== 'btn-resume') throw new Error(`WebKit 拆分 R 的 Y 键应作为菜单「上」: ${gp26Focus}`);
+  await tapGc26(2); // X → 确认
+  let gp26State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp26State !== 'playing') throw new Error(`WebKit 拆分 R 的 X 键应作为菜单「确认」: ${gp26State}`);
+  await openPause26();
+  await tapGc26(1); // B → 返回
+  gp26State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp26State !== 'playing') throw new Error(`WebKit 拆分 R 的 B 键应作为菜单「返回」: ${gp26State}`);
+  const gp26ReadPos = () => page.evaluate(() => {
+    const p = window.__GAME__.players[0].bunny.group.position;
+    return { x: p.x, z: p.z };
+  });
+  const gp26BtnDirs = [
+    { b: 3, dx: 0, dz: -1, name: 'Y 上' },
+    { b: 0, dx: 0, dz: 1, name: 'A 下' },
+    { b: 1, dx: -1, dz: 0, name: 'B 左' },
+    { b: 2, dx: 1, dz: 0, name: 'X 右' },
+  ];
+  for (const t of gp26BtnDirs) {
+    await page.evaluate(() => {
+      window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+      for (const k of window.__gcPair.buttons) k.pressed = false;
+    });
+    await sleep(80);
+    const before26 = await gp26ReadPos();
+    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = true; }, t.b);
+    await sleep(230);
+    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = false; }, t.b);
+    await sleep(70);
+    const after26 = await gp26ReadPos();
+    const ddx = after26.x - before26.x, ddz = after26.z - before26.z;
+    if (ddx * t.dx + ddz * t.dz < 0.35) {
+      throw new Error(`WebKit 拆分 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before26, after26, t })}`);
+    }
+  }
+  // 单只 WebKit 标准映射 Joy-Con (R)
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    window.__gcSingle = {
+      id: 'Joy-Con (R) (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false })),
+    };
+    navigator.getGamepads = () => [window.__gcSingle];
+    G.gpDebug.reset();
+  });
+  await sleep(190);
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  const tapGc26S = async (btn) => {
+    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = true; }, btn);
+    await sleep(100);
+    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = false; }, btn);
+    await sleep(120);
+  };
+  await openPause26();
+  await tapGc26S(0); // A → 菜单下
+  gp26Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp26Focus !== 'btn-gp-pause') throw new Error(`WebKit 单只 R 的 A 键应作为菜单「下」: ${gp26Focus}`);
+  await tapGc26S(3); // Y → 菜单上
+  gp26Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp26Focus !== 'btn-resume') throw new Error(`WebKit 单只 R 的 Y 键应作为菜单「上」: ${gp26Focus}`);
+  await tapGc26S(2); // X → 确认
+  gp26State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp26State !== 'playing') throw new Error(`WebKit 单只 R 的 X 键应作为菜单「确认」: ${gp26State}`);
+  await openPause26();
+  await tapGc26S(1); // B → 返回
+  gp26State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp26State !== 'playing') throw new Error(`WebKit 单只 R 的 B 键应作为菜单「返回」: ${gp26State}`);
+  for (const t of gp26BtnDirs) {
+    await page.evaluate(() => {
+      window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+      for (const k of window.__gcSingle.buttons) k.pressed = false;
+    });
+    await sleep(80);
+    const before26 = await gp26ReadPos();
+    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = true; }, t.b);
+    await sleep(230);
+    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = false; }, t.b);
+    await sleep(70);
+    const after26 = await gp26ReadPos();
+    const ddx = after26.x - before26.x, ddz = after26.z - before26.z;
+    if (ddx * t.dx + ddz * t.dz < 0.35) {
+      throw new Error(`WebKit 单只 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before26, after26, t })}`);
+    }
+  }
+  await page.evaluate(() => {
+    window.__GAME__.backToMenu();
+    navigator.getGamepads = () => [];
+  });
+  await sleep(120);
+  console.log('   ✓ WebKit/GameController 标准映射：A=0/B=1/X=2/Y=3；拆分与单只 R 游戏中 Y上/A下/B左/X右、菜单 X确认/B返回/Y上/A下');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

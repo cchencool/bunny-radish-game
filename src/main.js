@@ -536,12 +536,14 @@ function classifyGamepad(gp) {
 }
 
 function profileFor(info, gp) {
-  // Chrome 对 Switch 手柄走标准映射：单只 Joy-Con 已被浏览器重映射为「横持」的标准布局
-  // （L: x=原Y, y=-原X；R: x=-原Y, y=原X；按键也已旋转），此时不能再自行旋转，否则方向会错。
-  // mapping 为空（非标准映射，如部分 Safari/Firefox）时才由游戏自行按左右旋转。
+  // Chrome 任天堂驱动对单只 Joy-Con 已重映射为「横持」标准布局（id 带 Vendor: 057e Product: 2007 等）：
+  // 摇杆与按键都已由浏览器旋转，此时不能再自行旋转，否则方向会错。
+  // 而 iOS/macOS WebKit 的 GameController.framework 标准映射（id 无任天堂产品号）不做横持重映射，
+  // 且 ABXY 按标签顺序映射为 A=0 / B=1 / X=2 / Y=3；这类环境需要由游戏自行旋转并按横持位置映射。
   const standard = String((gp && gp.mapping) || '') === 'standard';
+  const pid = gpProductId(String((gp && gp.id) || ''));
   if (info.kind === 'joycon') {
-    if (standard) {
+    if (standard && pid) {
       // 浏览器已做横持重映射的单只 Joy-Con：
       // 摇杆直接是标准左摇杆；面板/方向按钮 0-3 已旋转成菱形（0 下 / 1 右 / 2 左 / 3 上），
       // 同样可用于方向控制；肩键（SL/SR→4/5、ZL/ZR→6/7、L/R→8）用于拔萝卜。
@@ -564,18 +566,47 @@ function profileFor(info, gp) {
         standard,
       };
     }
+    const isL = info.side === 'L';
+    const isR = info.side === 'R';
+    // 无产品号（WebKit/GameController 标准映射）按标签序 A=0/B=1/X=2/Y=3；
+    // 任天堂驱动但 mapping 为空时仍按竖直布局 B=0/A=1/Y=2/X=3。
+    const gcLabel = !pid;
+    const rightDirs = gcLabel
+      ? [
+        { b: 0, x: 0, z: 1 },   // A → 屏幕下
+        { b: 1, x: -1, z: 0 },  // B → 屏幕左
+        { b: 2, x: 1, z: 0 },   // X → 屏幕右
+        { b: 3, x: 0, z: -1 },  // Y → 屏幕上
+      ]
+      : [
+        { b: 0, x: -1, z: 0 },  // B → 屏幕左
+        { b: 1, x: 0, z: 1 },   // A → 屏幕下
+        { b: 2, x: 0, z: -1 },  // Y → 屏幕上
+        { b: 3, x: 1, z: 0 },   // X → 屏幕右
+      ];
     return {
-      axesRot: info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none',
-      // 非标准映射：面板/肩键/扳机/SL·SR 位置都作拔取键
-      pullBtns: [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15],
+      axesRot: isL ? 'L' : isR ? 'R' : 'none',
+      axesAny: standard && !pid,
+      // 肩键用于拔取，面板/方向按钮只用于方向控制
+      pullBtns: standard && !pid ? [4, 5, 6, 7] : isL ? [4, 6, 18, 19] : isR ? [5, 7, 20, 21] : [4, 5, 6, 7],
       dropBtns: [10, 11],
       dpad: false,
-      menuBtns: [8, 9],
+      dirMap: isL
+        ? [
+          { b: 12, x: -1, z: 0 }, // 物理上 → 屏幕左
+          { b: 13, x: 1, z: 0 },  // 物理下 → 屏幕右
+          { b: 14, x: 0, z: 1 },  // 物理左 → 屏幕下
+          { b: 15, x: 0, z: -1 }, // 物理右 → 屏幕上
+        ]
+        : isR ? rightDirs : undefined,
+      menuBtns: isL ? [8] : isR ? [9] : [8, 9],
       // 仅菜单导航使用（游戏内方向按钮映射不作用于菜单）
-      menuNav: info.side === 'L'
+      menuNav: isL
         ? { confirm: [13], back: [12], up: [15], down: [14] }
-        : info.side === 'R'
-          ? { confirm: [3], back: [0], up: [2], down: [1] }
+        : isR
+          ? (gcLabel
+            ? { confirm: [2], back: [1], up: [3], down: [0] } // X 确认 / B 返回 / Y 上 / A 下
+            : { confirm: [3], back: [0], up: [2], down: [1] })
           : null,
       standard,
     };
@@ -608,8 +639,7 @@ function gpHasInput(e) {
     if (menu.includes(i)) continue;
     if (btns[i] && btns[i].pressed) return true;
   }
-  const axes = gp.axes || [];
-  let ax = axes[0] || 0, az = axes[1] || 0;
+  let { ax, az } = gpReadAxes(gp, e.profile);
   if (e.profile.axesRot === 'L') { const t = ax; ax = az; az = -t; }
   else if (e.profile.axesRot === 'R') { const t = ax; ax = -az; az = t; }
   return Math.hypot(ax, az) > 0.65;
@@ -634,6 +664,18 @@ function gpRawText(e) {
   }
   const idx = e.rawSlot !== undefined ? e.rawSlot : e.slot;
   return `#${idx} · ${gp.id || '未知设备'} · mapping: ${gp.mapping || '未声明'} · ${nb} 键 / ${na} 轴 · 摇杆: ${rot}`;
+}
+
+// 读取摇杆原始轴：WebKit 单只 Joy-Con 的摇杆可能落在 axes0/1 或 axes2/3，自动选偏移更大的一组
+function gpReadAxes(gp, prof) {
+  const axes = (gp && gp.axes) || [];
+  let ox = 0;
+  if (prof && prof.axesAny) {
+    const l = Math.hypot(axes[0] || 0, axes[1] || 0);
+    const r = Math.hypot(axes[2] || 0, axes[3] || 0);
+    if (r > l) ox = 2;
+  }
+  return { ax: axes[ox] || 0, az: axes[ox + 1] || 0 };
 }
 
 // 把浏览器的「Joy-Con (L/R) / Joy-Con L+R」合并条目虚拟拆成左右两只独立 Joy-Con：
@@ -677,9 +719,12 @@ function makeSplitJoycon(pairEntry, half) {
     badge: `组合拆分 · 横持${half === 'L' ? '左' : '右'} Joy-Con`,
   };
   const isL = half === 'L';
+  // WebKit/GameController 标准映射（id 无任天堂产品号）按标签序 A=0 / B=1 / X=2 / Y=3；
+  // Chrome 任天堂合并设备（id 带 057e / 200e）按竖直布局 B=0 / A=1 / Y=2 / X=3。
+  const gcLabel = !gpProductId(String(rawGp.id || ''));
   // 按「单只 Joy-Con 横持」映射：
   // 左半（逆时针 90°）：摇杆 x=原Y, y=-原X；方向键 12/13/14/15（物理上/下/左/右）→ 屏幕 左/右/下/上；
-  // 右半（顺时针 90°）：摇杆 x=-原Y, y=原X；ABXY 0/1/2/3（物理下/右/左/上）→ 屏幕 左/下/上/右；
+  // 右半（顺时针 90°）：摇杆 x=-原Y, y=原X；ABXY → 屏幕上/下/左/右（Y 上 / A 下 / B 左 / X 右）；
   // 肩键（L/ZL、R/ZR 以及 SL/SR）用于拔萝卜，方向按钮仅用于方向控制。
   const profile = {
     axesRot: isL ? 'L' : 'R',
@@ -694,17 +739,26 @@ function makeSplitJoycon(pairEntry, half) {
         { b: 14, x: 0, z: 1 },  // 物理左 → 屏幕下
         { b: 15, x: 0, z: -1 }, // 物理右 → 屏幕上
       ]
-      : [
-        { b: 0, x: -1, z: 0 },  // B → 屏幕左
-        { b: 1, x: 0, z: 1 },   // A → 屏幕下
-        { b: 2, x: 0, z: -1 },  // Y → 屏幕上
-        { b: 3, x: 1, z: 0 },   // X → 屏幕右
-      ],
+      : gcLabel
+        ? [
+          { b: 0, x: 0, z: 1 },   // A → 屏幕下
+          { b: 1, x: -1, z: 0 },  // B → 屏幕左
+          { b: 2, x: 1, z: 0 },   // X → 屏幕右
+          { b: 3, x: 0, z: -1 },  // Y → 屏幕上
+        ]
+        : [
+          { b: 0, x: -1, z: 0 },  // B → 屏幕左
+          { b: 1, x: 0, z: 1 },   // A → 屏幕下
+          { b: 2, x: 0, z: -1 },  // Y → 屏幕上
+          { b: 3, x: 1, z: 0 },   // X → 屏幕右
+        ],
     menuBtns: [isL ? 8 : 9],
     // 菜单导航专用：L 下/R X 确认，L 上/R B 返回，L 右/R Y 上，L 左/R A 下
     menuNav: isL
       ? { confirm: [13], back: [12], up: [15], down: [14] }
-      : { confirm: [3], back: [0], up: [2], down: [1] },
+      : gcLabel
+        ? { confirm: [2], back: [1], up: [3], down: [0] } // X 确认 / B 返回 / Y 上 / A 下
+        : { confirm: [3], back: [0], up: [2], down: [1] },
     standard: true,
     splitHalf: half,
   };
@@ -898,8 +952,7 @@ function readGamepad(pl) {
   const gp = entry.gp;
   const prof = entry.profile;
   const dz = 0.25;
-  const axes = gp.axes || [];
-  let ax = axes[0] || 0, az = axes[1] || 0;
+  let { ax, az } = gpReadAxes(gp, prof);
   // 单只 Joy-Con 横持：旋转摇杆坐标系（L 逆时针 90°：x=ay, z=-ax；R 顺时针 90°：x=-ay, z=ax）
   if (prof.axesRot === 'L') { const t = ax; ax = az; az = -t; }
   else if (prof.axesRot === 'R') { const t = ax; ax = -az; az = t; }
@@ -1280,8 +1333,7 @@ function updateGpLive() {
     const pressed = [];
     const btns = gp.buttons || [];
     for (let i = 0; i < btns.length; i++) if (btns[i] && btns[i].pressed) pressed.push(i);
-    const axes = gp.axes || [];
-    let ax = axes[0] || 0, ay = axes[1] || 0;
+    let { ax, az: ay } = gpReadAxes(gp, e.profile);
     if (e.profile.axesRot === 'L') { const t = ax; ax = ay; ay = -t; }
     else if (e.profile.axesRot === 'R') { const t = ax; ax = -ay; ay = t; }
     const active = pressed.length > 0 || Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3;
@@ -1399,8 +1451,7 @@ function gpMenuDir(entry) {
     if (b(14)) return 'left';
     if (b(15)) return 'right';
   }
-  const axes = gp.axes || [];
-  let ax = axes[0] || 0, az = axes[1] || 0;
+  let { ax, az } = gpReadAxes(gp, prof);
   // 与 gameplay 相同的 Joy-Con 横持坐标旋转
   if (prof.axesRot === 'L') { const t = ax; ax = az; az = -t; }
   else if (prof.axesRot === 'R') { const t = ax; ax = -az; az = t; }
