@@ -326,43 +326,47 @@ const CLOTHES_PARTS = [
     id: 'cape', name: '红斗篷', icon: '🦸',
     build() {
       const g = new THREE.Group();
-      // 参数化后抱斗篷：前开口的弧面（两侧各留 ~62° 开口给手臂），
-      // 顶边后高前低（绕开头颅），每高度半径 = 身体/尾巴/脚的最坏包络 + 安全间隙，
-      // 任何动画极值（身体挤压、尾巴摆动、拔取前倾）与任何头型下都不穿模
-      const ZC = -0.16;                 // 斗篷轴相对身体中心后移
-      const PSI = 0.345 * Math.PI;      // 前开口半角 ≈62°
-      const SEGA = 22, SEGY = 16;
-      // 半径包络表 [y, r]：身体椭球（按挤压档位分别取最坏）侧/后距离 + 尾巴(0.34-0.76) + 间隙
-      const PROF = [
-        [1.04, 0.47], [0.95, 0.55], [0.85, 0.62], [0.76, 0.67], [0.62, 0.70],
-        [0.45, 0.70], [0.36, 0.67], [0.26, 0.57], [0.15, 0.49], [0.05, 0.45],
+      // 肩线披垂斗篷：顶边搭在肩上（向后包到 ±105° 盖住肩头），往下是一片
+      // 只披在后背的长条片状（前/侧下方完全敞开，手臂与腿脚不受束缚），
+      // 下摆到 y=0.06 形成长披垂；每行弧半径/后移/包角按身体椭球三挤压档、
+      // 尾巴、头型、手臂、脚掌的最坏包络 + 间隙取值，任何动画极值下不穿模
+      const SEGA = 24, SEGY = 16;
+      const HEM = 0.06;
+      // 行表 [v, 弧半径 R, 弧心 z, 半包角(度)]：v=0 肩线贴体 → v=1 下摆外扩后飘；
+      // 顶边紧贴肩背（间隙 0.05-0.1），往下弧心后移 + 半径增大避开尾巴并展开下摆
+      const ROWS = [
+        [0.00, 0.61, -0.08, 100],
+        [0.15, 0.63, -0.13, 96],
+        [0.30, 0.65, -0.19, 92],
+        [0.60, 0.66, -0.20, 86],
+        [1.00, 0.70, -0.22, 80],
       ];
-      const profR = y => {
-        if (y >= PROF[0][0]) return PROF[0][1];
-        for (let i = 0; i < PROF.length - 1; i++) {
-          const [y0, r0] = PROF[i], [y1, r1] = PROF[i + 1];
-          if (y <= y0 && y >= y1) return r0 + (r1 - r0) * (y0 - y) / (y0 - y1);
+      const lerpTab = (v, get) => {
+        for (let i = 0; i < ROWS.length - 1; i++) {
+          const a = ROWS[i], b = ROWS[i + 1];
+          if (v >= a[0] && v <= b[0]) return get(a) + (get(b) - get(a)) * (v - a[0]) / (b[0] - a[0]);
         }
-        return PROF[PROF.length - 1][1];
+        return get(ROWS[ROWS.length - 1]);
       };
       const pos = [], idx = [];
-      const ARC = Math.PI * 2 - PSI * 2;
       for (let i = 0; i <= SEGA; i++) {
-        const th = PSI + (i / SEGA) * ARC;      // θ=0 为正前方，π 为正后方
-        const f = i / SEGA;                     // 0 前右缘 → 0.5 正后 → 1 前左缘
-        const yTop = 0.88 + 0.16 * Math.sin(f * Math.PI); // 顶边：前缘低(避开大头)、脑后高
+        const fu = i / SEGA;                       // 0 左缘 → 0.5 正后 → 1 右缘
         for (let j = 0; j <= SEGY; j++) {
-          const t = j / SEGY;
-          const y = yTop + (0.05 - yTop) * t;
-          const r = profR(y);
-          // 下摆向后飘（t² 渐增），脱离「圆袋子」 silhouette，且只增不减安全间隙
-          pos.push(r * Math.sin(th), y, ZC + r * Math.cos(th) - 0.12 * t * t);
+          const v = j / SEGY;
+          const R = lerpTab(v, r => r[1]);
+          const zc = lerpTab(v, r => r[2]);
+          const pmax = lerpTab(v, r => r[3]) * Math.PI / 180;
+          const phi = (fu * 2 - 1) * pmax;         // φ=0 正后，±pmax 两侧肩缘
+          const yTop = 0.92 + 0.06 * Math.cos(phi) * Math.cos(phi); // 肩线：侧 0.92 后 0.98
+          const y = yTop + (HEM - yTop) * v;
+          // 片状弧面：背面外鼓、两侧收边，正面完全敞开
+          pos.push(R * Math.sin(phi), y, zc - R * Math.cos(phi));
         }
       }
       for (let i = 0; i < SEGA; i++) {
         for (let j = 0; j < SEGY; j++) {
-          const a = i * (SEGY + 1) + j, b = a + SEGY + 1;
-          idx.push(a, a + 1, b, b, a + 1, b + 1); // 绕序保证法线朝外（描边壳有效）
+          const a = i * (SEGY + 1) + j, b = a + SEGY + 1, c = a + 1, d = a + SEGY + 2;
+          idx.push(a, b, c, b, d, c); // 绕序保证法线朝背外（描边壳有效）
         }
       }
       const geo = new THREE.BufferGeometry();
@@ -371,12 +375,17 @@ const CLOTHES_PARTS = [
       geo.computeVertexNormals();
       const cape = new THREE.Mesh(geo, toonMat(0xd8342c, { side: THREE.DoubleSide }));
       cape.castShadow = true;
-      addOutline(cape, 0.015);
+      addOutline(cape, 0.011); // 开口片状边缘减薄描边，避免侧缘出现须状刺
       g.add(cape);
-      // 领扣：脑后斗篷面上（正面被身体挡住，背面可见）
+      // 领扣：脑后斗篷面上（正面被身体挡住，背面可见）+ 双肩金色扣点贴肩缘（正面识别度）
       const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), toonMat(0xffd43b));
-      clasp.position.set(0, 1.0, ZC - profR(1.0) - 0.02);
+      clasp.position.set(0, 1.0, -0.71);
       g.add(clasp);
+      for (const side of [-1, 1]) {
+        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), toonMat(0xffd43b));
+        btn.position.set(side * 0.65, 0.86, 0.0);
+        g.add(btn);
+      }
       return g;
     },
   },
