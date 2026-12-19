@@ -777,6 +777,9 @@ function refreshGamepads(dt = 0.016) {
     list.push(e);
   }
   gpDiagText = `浏览器原始接口：${slotStatus.join(' · ')} · 可用手柄 ${list.length} 个`;
+  if (list.length === 0) {
+    gpDiagText += ' · 未检测到手柄：Pro 无线请确认系统蓝牙已连接、按一下 A/B/L/R 唤醒、关闭 Switch 主机防抢连；仍为空可重启 Chrome 或插 USB 对比排查';
+  }
   // 设备身份 key：类型 + 左右 + id（同 id 的多个手柄用序号区分），用于跨重连/刷新保持角色
   const occ = {};
   for (const e of list) {

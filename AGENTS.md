@@ -64,7 +64,7 @@ main.js 关键区域（行号随改动漂移，按名字找）：players 基础�
 - **单布尔陷阱（已修）**：`pickups` 的 `p.near` 是每道具一个布尔，多人各自调 `checkCollision` 会互相覆盖；收集判定已改为 main 里按玩家循环直判距离。新增"按玩家判定"的逻辑不要复用共享标志位。
 - **多人输入**：`KEYMAPS` 每人一块键区（P1 WASD / P2 方向键 / P3 TFGH / P4 IJKL），拔取键 `HOLD_KEYS`（空格/Enter/R/O）；单人模式 WASD 与方向键都归 P1；触屏摇杆/拔按钮只接 P1；手柄按角色分配表各控一名玩家（默认连接顺序 P1-P4）。加按键时想清楚归属。
 - **Joy-Con 旋转坑**：Chrome 的 `mapping:'standard'` 已把单只 Joy-Con 重映射为横持布局（摇杆与按键都旋转过），再按左右旋转会导致方向反掉；务必先看 `gp.mapping` 再决定是否旋转（`profileFor(info, gp)`）。标准映射下 Joy-Con 的 8 号键是 L/R 肩键（也是拔取键），菜单键只认 9。合并款虚拟拆分时浏览器没做横持重映射，需由游戏按 `axesRot:'L'/'R'` + `dirMap` 自行映射（见上）。
-- **Pro 连不上排查顺序**：① 按一下 Pro 按键唤醒浏览器（Chrome 只暴露已激活的手柄）；② 断开/关闭已配对的 Switch 主机（会抢回蓝牙连接）；③ 换 Chrome（Firefox/Safari 对 Switch Pro 支持不完整）；④ 蓝牙重连或改 USB；Chrome 需完成初始化握手（未完成前 `connected=false`，不会出现在 `getGamepads()`）。
+- **Pro 连不上排查顺序**：① 按一下 Pro 上的 A/B/L/R 键唤醒（只按 Home 可能不够，Chrome 只暴露已激活的手柄）；② 系统蓝牙里确认是「已连接」而非仅「已配对」；③ 断开/关闭已配对的 Switch 主机（会抢回蓝牙连接，最常见的有线行无线不行原因）；④ 忽略设备后长按 Pro 顶部 SYNC 键 3–5 秒重新进入配对模式再连；⑤ 重启 Chrome/关掉可能独占 HID 的应用（Steam 等），或换 Chrome；⑥ 蓝牙重连仍不行则用 USB 对比（USB 正常说明手柄硬件正常，问题在蓝牙配对/抢连/Chrome 初始化握手）。Chrome 需完成初始化握手（未完成前 `connected=false`，不会出现在 `getGamepads()`；连接界面 `#gp-diag` 显示 `#i未就绪` 或全 `#i空`）。
 - **hidden 属性坑**：作者 CSS 的 `display:flex` 会盖掉 UA 的 `[hidden]{display:none}`——style.css 已有全局 `[hidden]{display:none!important}`，新增显隐逻辑直接用 `hidden` 属性即可，别再写能压过它的规则。
 - **smoke 写法**：变量名别与前面小节重名（曾撞 `posBefore`）；测试里要用的成熟萝卜必须自己强制 `state='ripe'; growth=1`（开局全 growing）；手柄用 stub `navigator.getGamepads`（对象可带 `id`/`index`/`connected`；测多个 Joy-Con 时设不同 `index` 并 `gpDebug.reset()` 清分配；`[null, pad]` 会把 pad 分给 P1，要 `[pad1, pad2]` 才能映射 P2）。
 - **apply_patch 坑**：hunk 必须按文件行序排列；上下文行从最新读取复制（中文同音字打错会整片拒绝）；宁可拆小 hunk。
