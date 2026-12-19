@@ -1466,6 +1466,88 @@ try {
   }
   console.log('   ✓ 手柄过滤与身份记忆：忽略 Joy-Con Pair 合并款 / index 变化仍恢复角色 / 卡片显示 id·mapping 调试信息');
 
+  // ㉑ Chrome 标准映射（浏览器已把单只 Joy-Con 重映射为横持布局）：不再二次旋转 / 菜单键只认 -/+ / 合并款 L+R 过滤
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 20 }, () => ({ pressed: false })),
+    });
+    window.__jcL = mk('Joy-Con (L) (STANDARD GAMEPAD Vendor: 057e Product: 2006)', 0);
+    window.__jcR = mk('Joy-Con (R) (STANDARD GAMEPAD Vendor: 057e Product: 2007)', 1);
+    window.__pair = mk('Joy-Con L+R (STANDARD GAMEPAD Vendor: 057e Product: 200e)', 2);
+    window.__pro = mk('Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', 3);
+    navigator.getGamepads = () => [window.__jcL, window.__jcR, window.__pair, window.__pro];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  const gp21 = await page.evaluate(() => window.__GAME__.gpDebug.state());
+  if (gp21.assigned.length !== 3 || gp21.ignoredPairs !== 1) {
+    throw new Error(`标准映射下应识别 3 只手柄并过滤 Joy-Con L+R: ${JSON.stringify(gp21)}`);
+  }
+  const gp21L = gp21.assigned.find(e => e.kind === 'joycon' && e.side === 'L');
+  const gp21R = gp21.assigned.find(e => e.kind === 'joycon' && e.side === 'R');
+  const gp21Pro = gp21.assigned.find(e => e.kind === 'pro');
+  if (!gp21L || !gp21R || !gp21Pro || !gp21L.standard || !gp21R.standard
+    || gp21L.axesRot !== 'none' || gp21R.axesRot !== 'none') {
+    throw new Error(`标准映射 Joy-Con 不应再由游戏旋转摇杆: ${JSON.stringify(gp21.assigned)}`);
+  }
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(100);
+  await page.click('.count-btn[data-count="3"]');
+  await sleep(100);
+  await page.click('#btn-start');
+  await sleep(320);
+  const gp21Pos0 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  await page.evaluate(() => { window.__jcL.axes[1] = -1; }); // 标准映射：axes[1] 即屏幕上下，不再旋转
+  await sleep(380);
+  await page.evaluate(() => { window.__jcL.axes[1] = 0; });
+  const gp21Pos1 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp21Pos0[0].z - gp21Pos1[0].z < 0.3) {
+    throw new Error(`标准映射下左 Joy-Con axes[1]=-1 应让 P1 向上移动（不二次旋转）: ${JSON.stringify([gp21Pos0, gp21Pos1])}`);
+  }
+  if (Math.abs(gp21Pos1[1].z - gp21Pos0[1].z) > 0.05 || Math.abs(gp21Pos1[2].z - gp21Pos0[2].z) > 0.05) {
+    throw new Error(`左 Joy-Con 不应移动 P2/P3: ${JSON.stringify([gp21Pos0, gp21Pos1])}`);
+  }
+  await sleep(90);
+  await page.evaluate(() => { window.__jcR.axes[1] = -1; });
+  await sleep(380);
+  await page.evaluate(() => { window.__jcR.axes[1] = 0; });
+  const gp21Pos2 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp21Pos1[1].z - gp21Pos2[1].z < 0.3) {
+    throw new Error(`标准映射下右 Joy-Con axes[1]=-1 应让 P2 向上移动（不二次旋转）: ${JSON.stringify([gp21Pos1, gp21Pos2])}`);
+  }
+  await sleep(90);
+  await page.evaluate(() => { window.__pro.axes[0] = -1; });
+  await sleep(380);
+  await page.evaluate(() => { window.__pro.axes[0] = 0; });
+  const gp21Pos3 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp21Pos2[2].x - gp21Pos3[2].x < 0.3) {
+    throw new Error(`Pro 左摇杆应让 P3 左移: ${JSON.stringify([gp21Pos2, gp21Pos3])}`);
+  }
+  // 菜单键：标准映射下单只 Joy-Con 的 8 号键是 L/R 肩键，不应暂停；9 号键（-/+）才暂停
+  await page.evaluate(() => { window.__jcL.buttons[8].pressed = true; });
+  await sleep(160);
+  await page.evaluate(() => { window.__jcL.buttons[8].pressed = false; });
+  await sleep(120);
+  const gp21NoPause = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp21NoPause !== 'playing') throw new Error(`标准映射 Joy-Con 的 8 号键（肩键）不应触发暂停: ${gp21NoPause}`);
+  await page.evaluate(() => { window.__jcL.buttons[9].pressed = true; });
+  await sleep(160);
+  await page.evaluate(() => { window.__jcL.buttons[9].pressed = false; });
+  await sleep(120);
+  const gp21Paused = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp21Paused !== 'paused') throw new Error(`标准映射 Joy-Con 的 9 号键（-/+）应暂停: ${gp21Paused}`);
+  await page.evaluate(() => { window.__jcL.buttons[9].pressed = true; });
+  await sleep(160);
+  await page.evaluate(() => { window.__jcL.buttons[9].pressed = false; });
+  await sleep(120);
+  const gp21Resumed = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp21Resumed !== 'playing') throw new Error(`再按一次 -/+ 应继续游戏: ${gp21Resumed}`);
+  console.log('   ✓ Chrome 标准映射：不二次旋转摇杆 / Joy-Con 菜单键只认 -/+ / 过滤 Joy-Con L+R 合并款 / Pro 识别');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

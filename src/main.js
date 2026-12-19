@@ -483,24 +483,34 @@ function saveGpAssign() {
   } catch (_) { /* 隐私模式忽略 */ }
 }
 
-// 识别手柄类型（按 id / 任天堂 USB 厂商号 057e + 产品号）
+// 从 id 提取任天堂产品号（2006=L / 2007=R / 2009=Pro / 200e=握把或合并款）；仅在 id 含任天堂特征时采信
+function gpProductId(id) {
+  if (!/nintendo|joy-?con|pro\s*controller|057e/i.test(id)) return '';
+  const m = id.match(/\b(2006|2007|2009|200e)\b/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+// 识别手柄类型（按 id 名称 / 任天堂厂商号 057e + 产品号；兼容「Vendor: 057e Product: 2009」这类分离写法）
 function classifyGamepad(gp) {
   const id = String(gp.id || '');
   const low = id.toLowerCase();
-  // macOS Ventura+ 可能把左右 Joy-Con 合并成一个「Joy-Con Pair / Joy-Con (L/R)」条目，
-  // 与两只独立 Joy-Con 同时存在；标记出来，连接时若存在独立条目则自动忽略合并款。
-  if (/joy-?con/i.test(low) && (
-    /pair/i.test(low) || /combined/i.test(low)
-    || /\(\s*l\s*[\/+&]\s*r\s*\)/i.test(id)
+  const pid = gpProductId(id);
+  const isJc = /joy-?con/i.test(low) || pid === '2006' || pid === '2007';
+  // 合并款：Chrome 名称为「Joy-Con L+R」（产品号 200e，握把/复合设备），macOS 类别为「Nintendo Switch JoyCon (L/R)」。
+  // 与两只独立 Joy-Con 同时出现时需过滤，避免同一组 Joy-Con 被当成两个玩家。
+  if (pid === '200e' || (isJc && (
+    /\bpair\b/i.test(low) || /combined/i.test(low)
+    || /joy-?con\s*l\s*[+\/&]\s*r/i.test(id)
+    || /\(\s*l\s*[+\/&]\s*r\s*\)/i.test(id)
     || /\(\s*l\s*\)\s*[+&\/]\s*\(?\s*r/i.test(id)
-    || /(left|左)\s*[\/+&]\s*(right|右)/i.test(id))) {
+    || /(left|左)\s*[+\/&]\s*(right|右)/i.test(id)))) {
     return { kind: 'joycon-pair', side: '', label: 'Joy-Con 组合', badge: '左右合并' };
   }
   // Switch Joy-Con 单只：L=057e:2006，R=057e:2007
-  if (/joy-?con/i.test(low) || /057e[-:_ ]?200[67]/i.test(id)) {
+  if (isJc) {
     let side = '';
-    if (/\(\s*l\s*\)|joy-?con[\s_-]*l\b|left|057e[-:_ ]?2006/i.test(id)) side = 'L';
-    else if (/\(\s*r\s*\)|joy-?con[\s_-]*r\b|right|057e[-:_ ]?2007/i.test(id)) side = 'R';
+    if (pid === '2006' || /\(\s*l\s*\)|joy-?con[\s_-]*l\b|\bleft\b|左/i.test(id)) side = 'L';
+    else if (pid === '2007' || /\(\s*r\s*\)|joy-?con[\s_-]*r\b|\bright\b|右/i.test(id)) side = 'R';
     return {
       kind: 'joycon', side,
       label: side ? `Joy-Con (${side})` : 'Joy-Con 单只',
@@ -508,7 +518,7 @@ function classifyGamepad(gp) {
     };
   }
   // Switch Pro 手柄：057e:2009
-  if (/pro\s*controller/i.test(low) || /057e[-:_ ]?2009/i.test(id)) {
+  if (/pro\s*controller/i.test(low) || pid === '2009') {
     return { kind: 'pro', side: '', label: 'Switch Pro 手柄', badge: '标准模式' };
   }
   return {
@@ -518,22 +528,34 @@ function classifyGamepad(gp) {
   };
 }
 
-function profileFor(info) {
+function profileFor(info, gp) {
+  // Chrome 对 Switch 手柄走标准映射：单只 Joy-Con 已被浏览器重映射为「横持」的标准布局
+  // （L: x=原Y, y=-原X；R: x=-原Y, y=原X；按键也已旋转），此时不能再自行旋转，否则方向会错。
+  // mapping 为空（非标准映射，如部分 Safari/Firefox）时才由游戏自行按左右旋转。
+  const standard = String((gp && gp.mapping) || '') === 'standard';
   if (info.kind === 'joycon') {
     return {
-      // 单只 Joy-Con 横持：按左右旋转摇杆坐标（L 逆时针 90°、R 顺时针 90°）
-      axesRot: info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none',
+      axesRot: standard ? 'none' : (info.side === 'L' ? 'L' : info.side === 'R' ? 'R' : 'none'),
       // 单只 Joy-Con 无十字键：面板/肩键/扳机/SL·SR 位置都作拔取键
       pullBtns: [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15],
       dropBtns: [10, 11],
       dpad: false,
+      // 标准映射下单只 Joy-Con 的 8 号键是 L/R 肩键（会误触暂停），菜单键只认 9（-/+）
+      menuBtns: standard ? [9] : [8, 9],
+      standard,
     };
   }
   if (info.kind === 'pro') {
-    return { axesRot: 'none', pullBtns: [0, 1, 4, 5, 6, 7], dropBtns: [10, 11], dpad: true };
+    return {
+      axesRot: 'none', pullBtns: [0, 1, 4, 5, 6, 7], dropBtns: [10, 11], dpad: true,
+      menuBtns: [8, 9], standard,
+    };
   }
   // 通用手柄 / 仅存在合并款 Joy-Con 时：走标准映射（左摇杆 + 十字键 + A/B/L/R）
-  return { axesRot: 'none', pullBtns: [0, 1, 4, 5, 6, 7], dropBtns: [10, 11], dpad: true };
+  return {
+    axesRot: 'none', pullBtns: [0, 1, 4, 5, 6, 7], dropBtns: [10, 11], dpad: true,
+    menuBtns: [8, 9], standard,
+  };
 }
 
 // 确认手柄用：同一 slot 且同一设备 id 才视为已确认
@@ -546,8 +568,9 @@ function allGpConfirmed() {
 function gpHasInput(e) {
   const gp = e.gp;
   const btns = gp.buttons || [];
+  const menu = e.profile.menuBtns || [8, 9];
   for (let i = 0; i < btns.length; i++) {
-    if (i === 8 || i === 9) continue;
+    if (menu.includes(i)) continue;
     if (btns[i] && btns[i].pressed) return true;
   }
   const axes = gp.axes || [];
@@ -562,19 +585,33 @@ function gpRawText(e) {
   const gp = e.gp;
   const nb = gp.buttons ? gp.buttons.length : 0;
   const na = gp.axes ? gp.axes.length : 0;
-  return `#${e.slot} · ${gp.id || '未知设备'} · mapping: ${gp.mapping || '未声明'} · ${nb} 键 / ${na} 轴`;
+  const rot = e.profile.axesRot !== 'none'
+    ? `游戏旋转 ${e.profile.axesRot}`
+    : (e.info.kind === 'joycon' && e.profile.standard ? '浏览器已横持重映射' : '不旋转');
+  return `#${e.slot} · ${gp.id || '未知设备'} · mapping: ${gp.mapping || '未声明'} · ${nb} 键 / ${na} 轴 · 摇杆: ${rot}`;
 }
 
 // 每帧调用：刷新连接列表、过滤合并款、恢复/自动分配、确认检测、菜单键边沿、菜单导航、连接界面实时输入
 function refreshGamepads(dt = 0.016) {
   const raw = navigator.getGamepads ? navigator.getGamepads() : [];
   const detected = [];
+  const usedSlots = new Set();
+  const seenPads = new Set();
   for (let i = 0; i < raw.length; i++) {
     const gp = raw[i];
     if (!gp || gp.connected === false) continue;
-    const slot = (typeof gp.index === 'number') ? gp.index : i;
+    if (seenPads.has(gp)) continue; // 同一对象被重复暴露时只取一次
+    seenPads.add(gp);
+    let slot = (typeof gp.index === 'number') ? gp.index : i;
+    // 极少数环境会出现两个条目共用同一 index：给后者分配合成槽位，避免分配互相覆盖
+    if (usedSlots.has(slot)) {
+      let s = slot + 100;
+      while (usedSlots.has(s)) s += 100;
+      slot = s;
+    }
+    usedSlots.add(slot);
     const info = classifyGamepad(gp);
-    detected.push({ slot, gp, info, profile: profileFor(info) });
+    detected.push({ slot, gp, info, profile: profileFor(info, gp) });
   }
   // 过滤 macOS 合并款 Joy-Con Pair：只要同时存在独立 Joy-Con 条目就忽略合并款，避免重复占用角色；
   // 若只检测到合并款（没有独立条目），则保留为一个标准手柄使用。
@@ -662,7 +699,7 @@ function pollGpMenuButtons(list) {
   for (const e of list) {
     const gp = e.gp;
     const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-    const now = GP_MENU_BTNS.some(b);
+    const now = (e.profile.menuBtns || GP_MENU_BTNS).some(b);
     if (now && !gpMenuPrev[e.slot]) pressed = true;
     gpMenuPrev[e.slot] = now;
   }
@@ -2425,6 +2462,7 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
         slot: e.slot, player: gpAssign[e.slot], kind: e.info.kind, side: e.info.side,
         label: e.info.label, badge: e.info.badge, confirmed: isGpConfirmed(e),
         deviceKey: e.deviceKey || '', mapping: e.gp.mapping || '',
+        standard: !!e.profile.standard, axesRot: e.profile.axesRot,
       })),
       ignoredPairs: gpIgnoredPairs,
       screenOpen: gpScreenOpen,
