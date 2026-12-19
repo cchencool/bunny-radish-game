@@ -2939,9 +2939,9 @@ function updatePlaying(dt) {
     // 练习模式：扛着萝卜走到筐边自动放框计分，并随机补种下一根
     if (gameMode === 'practice' && pl.carry && practiceBasket) {
       const bp = practiceBasket;
+      const rad = pl.carry.rad;
       const d = Math.hypot(bp.x - b.group.position.x, bp.z - b.group.position.z);
       if (d < 1.5) {
-        const rad = pl.carry.rad;
         const mult = GAME.fertTimer > 0 ? 2 : 1;
         const gained = Math.round(rad.data.type.score * mult);
         pl.pulls += 1;

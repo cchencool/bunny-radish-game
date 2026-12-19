@@ -2432,15 +2432,21 @@ try {
     const rad = G.radishes.find(r => r.data.state !== 'off');
     G.succeedPull(rad, G.players[0]);
     const carried = !!G.players[0].carry && rad.data.state === 'carried';
+    // 扛着远离筐走几帧：曾因 else 分支引用未定义的 rad 每帧抛错导致主循环卡死
+    G.players[0].bunny.group.position.set(rad.data.x - 6, 0, rad.data.z - 6);
+    await new Promise(r => setTimeout(r, 260));
+    const bobY = rad.data.plant.position.y;
+    const carryHeld = !!G.players[0].carry;
     const bp = G.practiceBasket;
     G.players[0].bunny.group.position.set(bp.x + 0.5, 0, bp.z);
     await new Promise(r => setTimeout(r, 250));
     return {
-      carried, carryAfter: !!G.players[0].carry, count: G.GAME.radishCount,
+      carried, carryHeld, bobY, carryAfter: !!G.players[0].carry, count: G.GAME.radishCount,
       pile: G.practiceBasket.count, newRipe: G.radishes.some(r => r.data.state === 'ripe' && r.mesh.visible),
     };
   });
-  if (!pracB.carried || pracB.carryAfter || pracB.count !== 1 || pracB.pile !== 1 || !pracB.newRipe) {
+  if (!pracB.carried || !pracB.carryHeld || Math.abs(pracB.bobY - 2.05) > 0.1
+    || pracB.carryAfter || pracB.count !== 1 || pracB.pile !== 1 || !pracB.newRipe) {
     throw new Error(`练习搬回放框流程异常: ${JSON.stringify(pracB)}`);
   }
   // Joy-Con 竖持：Chrome 标准单只 R，横持顶键(3)=上，竖持应旋成右
