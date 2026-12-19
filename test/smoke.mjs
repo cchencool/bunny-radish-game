@@ -1447,7 +1447,7 @@ try {
   if (gp20ById['pro'] !== 2 || gp20ById['joyconL'] !== 0 || gp20ById['joyconR'] !== 1) {
     throw new Error(`index 顺序变化后应按设备身份恢复原角色: ${JSON.stringify(gp20Reorder)}`);
   }
-  // 仅检测到 Joy-Con 合并款（无独立 Joy-Con）时保留为 1 个标准手柄
+  // 仅检测到 Joy-Con 合并款（无独立 Joy-Con）时虚拟拆成左右两只独立 Joy-Con
   await page.evaluate(() => {
     const mk = (id, index, mapping = '') => ({
       id, index, connected: true, mapping,
@@ -1460,9 +1460,11 @@ try {
   });
   await sleep(200);
   const gp20PairOnly = await page.evaluate(() => window.__GAME__.gpDebug.state());
-  if (gp20PairOnly.assigned.length !== 1 || gp20PairOnly.assigned[0].kind !== 'joycon-pair'
-    || gp20PairOnly.assigned[0].player !== 0 || gp20PairOnly.ignoredPairs !== 0) {
-    throw new Error(`仅有 Joy-Con 合并款时应保留为单个手柄: ${JSON.stringify(gp20PairOnly)}`);
+  const gp20Sides = [...gp20PairOnly.assigned].sort((a, b) => a.player - b.player)
+    .map(e => `${e.kind}:${e.side}:${e.player}:${e.split ? 'split' : 'raw'}`);
+  if (gp20PairOnly.ignoredPairs !== 0
+    || gp20Sides.join(',') !== 'joycon:L:0:split,joycon:R:1:split') {
+    throw new Error(`仅有 Joy-Con 合并款时应拆分为左右两只独立 Joy-Con: ${JSON.stringify(gp20PairOnly)}`);
   }
   console.log('   ✓ 手柄过滤与身份记忆：忽略 Joy-Con Pair 合并款 / index 变化仍恢复角色 / 卡片显示 id·mapping 调试信息');
 
@@ -1547,6 +1549,173 @@ try {
   const gp21Resumed = await page.evaluate(() => window.__GAME__.GAME.state);
   if (gp21Resumed !== 'playing') throw new Error(`再按一次 -/+ 应继续游戏: ${gp21Resumed}`);
   console.log('   ✓ Chrome 标准映射：不二次旋转摇杆 / Joy-Con 菜单键只认 -/+ / 过滤 Joy-Con L+R 合并款 / Pro 识别');
+
+  // ㉒ 合并款 Joy-Con (L/R) 虚拟拆分为左右独立手柄（可分别确认/控制）+ 步骤 2 中途接入 Pro 自动返回确认 → 3 人协作
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false })),
+    });
+    window.__pair = mk('Joy-Con (L/R) (STANDARD GAMEPAD)', 1);
+    window.__pro = mk('Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', 0);
+    navigator.getGamepads = () => [null, window.__pair, null, null];
+    G.gpDebug.reset();
+  });
+  await sleep(220);
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(100);
+  await page.click('.count-btn[data-count="2"]');
+  await sleep(100);
+  await page.click('.p-btn[data-p="1"]'); // 先单人模式，后续验证自动设为 3 人协作
+  await sleep(120);
+  const gp22Init = await page.evaluate(() => window.__GAME__.gpDebug.state());
+  if (gp22Init.assigned.length !== 2) {
+    throw new Error(`Joy-Con (L/R) 合并款应拆为 2 只虚拟 Joy-Con: ${JSON.stringify(gp22Init)}`);
+  }
+  const gp22InitSorted = [...gp22Init.assigned].sort((a, b) => a.player - b.player);
+  if (gp22InitSorted[0].label !== 'Joy-Con (L)' || gp22InitSorted[1].label !== 'Joy-Con (R)'
+    || !gp22InitSorted[0].split || !gp22InitSorted[1].split
+    || gp22InitSorted[0].rawSlot !== 1 || gp22InitSorted[1].rawSlot !== 1) {
+    throw new Error(`合并款拆分后的左右手柄信息异常: ${JSON.stringify(gp22Init.assigned)}`);
+  }
+  await page.click('#btn-gp-menu');
+  await sleep(180);
+  const gp22UI = await page.evaluate(() => ({
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    names: [...document.querySelectorAll('#gp-confirm-list .gp-name')].map(el => el.textContent),
+    badges: [...document.querySelectorAll('#gp-confirm-list .gp-type-badge')].map(el => el.textContent),
+    raw0: document.querySelector('#gp-confirm-list .gp-item .gp-raw')?.textContent || '',
+    diag: document.getElementById('gp-diag').textContent,
+  }));
+  if (gp22UI.items !== 2 || !gp22UI.names.includes('Joy-Con (L)') || !gp22UI.names.includes('Joy-Con (R)')
+    || !gp22UI.badges.every(b => b.includes('组合拆分'))) {
+    throw new Error(`步骤 1 应显示拆分后的左右 Joy-Con 两张卡片: ${JSON.stringify(gp22UI)}`);
+  }
+  if (!gp22UI.raw0.includes('Joy-Con (L/R) (STANDARD GAMEPAD)') || !gp22UI.raw0.includes('组合拆分·左半')
+    || !gp22UI.diag.includes('#1已连接')) {
+    throw new Error(`卡片应显示原始合并信息与拆分调试行: ${JSON.stringify(gp22UI)}`);
+  }
+  // 只按左半按键 4：只确认左 Joy-Con，右 Joy-Con 保持未确认
+  await page.evaluate(() => { window.__pair.buttons[4].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__pair.buttons[4].pressed = false; });
+  await sleep(130);
+  const gp22Conf1 = await page.evaluate(() => ({
+    confirmed: document.querySelectorAll('#gp-confirm-list .gp-item.confirmed').length,
+    cards: [...document.querySelectorAll('#gp-confirm-list .gp-item')].map(it => ({
+      label: it.querySelector('.gp-name').textContent, ok: it.classList.contains('confirmed'),
+    })),
+  }));
+  if (gp22Conf1.confirmed !== 1 || !gp22Conf1.cards.find(x => x.label === 'Joy-Con (L)').ok
+    || gp22Conf1.cards.find(x => x.label === 'Joy-Con (R)').ok) {
+    throw new Error(`按左半 Joy-Con 按键应只确认左半卡片: ${JSON.stringify(gp22Conf1)}`);
+  }
+  // 按右半按键 0：确认右 Joy-Con
+  await page.evaluate(() => { window.__pair.buttons[0].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__pair.buttons[0].pressed = false; });
+  await sleep(130);
+  await page.click('#btn-gp-next');
+  await sleep(150);
+  const gp22Step2 = await page.evaluate(() => ({
+    step: window.__GAME__.gpDebug.state().step,
+    items: document.querySelectorAll('#gp-list .gp-item').length,
+    activeP1: !!document.querySelector('#gp-list .gp-item[data-slot="11"] .gp-player-btn[data-player="0"].active'),
+    activeP2: !!document.querySelector('#gp-list .gp-item[data-slot="12"] .gp-player-btn[data-player="1"].active'),
+  }));
+  if (gp22Step2.step !== 2 || gp22Step2.items !== 2 || !gp22Step2.activeP1 || !gp22Step2.activeP2) {
+    throw new Error(`拆分后的两只 Joy-Con 应默认分到 P1/P2: ${JSON.stringify(gp22Step2)}`);
+  }
+  // 在步骤 2 中途接入 Pro：应自动回到步骤 1 并提示新连接，原有确认保留
+  await page.evaluate(() => {
+    navigator.getGamepads = () => [window.__pro, window.__pair, null, null];
+    window.dispatchEvent(new Event('gamepadconnected'));
+  });
+  await sleep(280);
+  const gp22Hot = await page.evaluate(() => ({
+    step: window.__GAME__.gpDebug.state().step,
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    confirmed: document.querySelectorAll('#gp-confirm-list .gp-item.confirmed').length,
+    labels: [...document.querySelectorAll('#gp-confirm-list .gp-name')].map(el => el.textContent),
+    hot: !document.getElementById('gp-hotplug-note').hidden,
+    hotText: document.getElementById('gp-hotplug-note').textContent,
+    state: window.__GAME__.gpDebug.state(),
+  }));
+  if (gp22Hot.step !== 1 || gp22Hot.items !== 3 || gp22Hot.confirmed !== 2 || !gp22Hot.hot
+    || !gp22Hot.hotText.includes('Switch Pro 手柄')) {
+    throw new Error(`步骤 2 接入 Pro 应自动回步骤 1 提示并显示新卡片: ${JSON.stringify(gp22Hot)}`);
+  }
+  const gp22Players = Object.fromEntries(gp22Hot.state.assigned.map(e => [e.label, e.player]));
+  if (gp22Players['Joy-Con (L)'] !== 0 || gp22Players['Joy-Con (R)'] !== 1 || gp22Players['Switch Pro 手柄'] !== 2) {
+    throw new Error(`接入 Pro 后应分配为 P1(L)/P2(R)/P3(Pro): ${JSON.stringify(gp22Hot.state.assigned)}`);
+  }
+  await page.evaluate(() => { window.__pro.buttons[1].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__pro.buttons[1].pressed = false; });
+  await sleep(130);
+  await page.click('#btn-gp-next');
+  await sleep(150);
+  const gp22Plan = await page.evaluate(() => ({
+    items: document.querySelectorAll('#gp-list .gp-item').length,
+    plan: document.getElementById('gp-plan').textContent,
+  }));
+  if (gp22Plan.items !== 3 || !gp22Plan.plan.includes('3 人协作')) {
+    throw new Error(`3 只手柄分配后应提示自动设为 3 人协作: ${JSON.stringify(gp22Plan)}`);
+  }
+  await page.click('#btn-gp-done');
+  await sleep(170);
+  const gp22Mode = await page.evaluate(() => ({
+    mode: document.querySelector('.p-btn.active')?.dataset.p || '',
+    count3: document.querySelector('.count-btn[data-count="3"]')?.classList.contains('active') || false,
+  }));
+  if (gp22Mode.mode !== 'coop' || !gp22Mode.count3) {
+    throw new Error(`确认 3 只手柄后应自动切到 3 人协作: ${JSON.stringify(gp22Mode)}`);
+  }
+  await page.click('#btn-start');
+  await sleep(320);
+  const gp22Count = await page.evaluate(() => window.__GAME__.players.length);
+  if (gp22Count !== 3) throw new Error(`应进入 3 人游戏: ${gp22Count}`);
+  const gp22P0 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  // 左半 Joy-Con：合并款原始左摇杆 axes[0] → 只移动 P1
+  await page.evaluate(() => { window.__pair.axes[0] = -1; });
+  await sleep(380);
+  await page.evaluate(() => { window.__pair.axes[0] = 0; });
+  await sleep(80);
+  const gp22P1 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp22P0[0].x - gp22P1[0].x < 0.3) {
+    throw new Error(`拆分左半 Joy-Con 应只移动 P1: ${JSON.stringify([gp22P0, gp22P1])}`);
+  }
+  if (Math.abs(gp22P1[1].x - gp22P0[1].x) > 0.05 || Math.abs(gp22P1[2].x - gp22P0[2].x) > 0.05) {
+    throw new Error(`左半 Joy-Con 不应移动 P2/P3: ${JSON.stringify([gp22P0, gp22P1])}`);
+  }
+  // 右半 Joy-Con：合并款原始右摇杆 axes[2] → 只移动 P2（向右）
+  await page.evaluate(() => { window.__pair.axes[2] = 1; });
+  await sleep(380);
+  await page.evaluate(() => { window.__pair.axes[2] = 0; });
+  await sleep(80);
+  const gp22P2 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp22P2[1].x - gp22P1[1].x < 0.3) {
+    throw new Error(`拆分右半 Joy-Con 应只移动 P2: ${JSON.stringify([gp22P1, gp22P2])}`);
+  }
+  if (Math.abs(gp22P2[0].x - gp22P1[0].x) > 0.05 || Math.abs(gp22P2[2].x - gp22P1[2].x) > 0.05) {
+    throw new Error(`右半 Joy-Con 不应移动 P1/P3: ${JSON.stringify([gp22P1, gp22P2])}`);
+  }
+  // Pro 手柄 → 只移动 P3
+  await page.evaluate(() => { window.__pro.axes[0] = -1; });
+  await sleep(380);
+  await page.evaluate(() => { window.__pro.axes[0] = 0; });
+  await sleep(80);
+  const gp22P3 = await page.evaluate(() => window.__GAME__.players.map(p => ({ x: p.bunny.group.position.x, z: p.bunny.group.position.z })));
+  if (gp22P2[2].x - gp22P3[2].x < 0.3) {
+    throw new Error(`Pro 手柄应只移动 P3: ${JSON.stringify([gp22P2, gp22P3])}`);
+  }
+  if (Math.abs(gp22P3[0].x - gp22P2[0].x) > 0.05 || Math.abs(gp22P3[1].x - gp22P2[1].x) > 0.05) {
+    throw new Error(`Pro 手柄不应移动 P1/P2: ${JSON.stringify([gp22P2, gp22P3])}`);
+  }
+  console.log('   ✓ Joy-Con 合并款虚拟拆分左右独立手柄 + 中途接入 Pro 热插拔提示 → 3 人协作、三手柄各控一名角色');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

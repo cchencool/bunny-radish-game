@@ -466,8 +466,12 @@ const gpStored = (() => {
 const gpAssign = {}; // 当前帧：slot -> playerIdx
 const gpAssignById = gpStored.byId; // 设备身份 deviceKey -> playerIdx
 const gpLegacySlot = gpStored.legacy; // 旧版按槽位分配（一次性迁移）
-let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile, deviceKey }]
+let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile, deviceKey, virtualHalf? }]
 let gpIgnoredPairs = 0; // 本帧被过滤的 Joy-Con 合并款数量
+let gpDiagText = ''; // 连接界面底部：浏览器原始槽位占用情况诊断
+let gpKnownKeys = new Set(); // 上一帧已识别设备身份 key（检测热插拔新增）
+let gpHotplugText = ''; // 连接界面顶部热插拔提示
+let gpRescanTimers = [];
 const gpMenuPrev = {}; // slot -> 菜单键上一帧状态（边沿触发）
 let gpSig = null; // 连接/分配签名，变化时刷新摘要与界面
 let gpScreenOpen = false;
@@ -582,22 +586,108 @@ function gpHasInput(e) {
 
 // 卡片底部调试信息：index / id / mapping / 按键轴数量（便于排查非标准映射与合并款）
 function gpRawText(e) {
-  const gp = e.gp;
+  const gp = e.rawGp || e.gp;
   const nb = gp.buttons ? gp.buttons.length : 0;
   const na = gp.axes ? gp.axes.length : 0;
-  const rot = e.profile.axesRot !== 'none'
-    ? `游戏旋转 ${e.profile.axesRot}`
-    : (e.info.kind === 'joycon' && e.profile.standard ? '浏览器已横持重映射' : '不旋转');
-  return `#${e.slot} · ${gp.id || '未知设备'} · mapping: ${gp.mapping || '未声明'} · ${nb} 键 / ${na} 轴 · 摇杆: ${rot}`;
+  let rot;
+  if (e.virtualHalf) {
+    rot = e.virtualHalf === 'L'
+      ? '组合拆分·左半(左摇杆+十字键)'
+      : '组合拆分·右半(右摇杆+ABXY)';
+  } else if (e.profile.axesRot !== 'none') {
+    rot = `游戏旋转 ${e.profile.axesRot}`;
+  } else if (e.info.kind === 'joycon' && e.profile.standard) {
+    rot = '浏览器已横持重映射';
+  } else {
+    rot = '不旋转';
+  }
+  const idx = e.rawSlot !== undefined ? e.rawSlot : e.slot;
+  return `#${idx} · ${gp.id || '未知设备'} · mapping: ${gp.mapping || '未声明'} · ${nb} 键 / ${na} 轴 · 摇杆: ${rot}`;
+}
+
+// 把浏览器的「Joy-Con (L/R) / Joy-Con L+R」合并条目虚拟拆成左右两只独立 Joy-Con：
+// 左半 = 左摇杆(axes0,1) + 十字键(12-15) + L/ZL(4,6) + L3(10) + −(8)
+// 右半 = 右摇杆(axes2,3) + ABXY(0-3) + R/ZR(5,7) + R3(11) + +(9)
+// 这样即使浏览器合并上报，两只 Joy-Con 也能各自控制一名角色，并可再与 Pro 手柄同时使用。
+function gpSplitButtons(rawGp, half) {
+  const rawBtns = rawGp.buttons || [];
+  const owned = half === 'L'
+    ? new Set([4, 6, 10, 12, 13, 14, 15, 8])
+    : new Set([0, 1, 2, 3, 5, 7, 11, 9]);
+  const len = Math.max(rawBtns.length, 17);
+  const arr = [];
+  for (let i = 0; i < len; i++) {
+    const pressed = owned.has(i) && !!(rawBtns[i] && rawBtns[i].pressed);
+    arr.push({ pressed, value: pressed ? 1 : 0 });
+  }
+  return arr;
+}
+
+function makeSplitJoycon(pairEntry, half) {
+  const rawGp = pairEntry.gp;
+  const base = pairEntry.slot;
+  const axesRaw = rawGp.axes || [];
+  const axes = half === 'L'
+    ? [axesRaw[0] || 0, axesRaw[1] || 0]
+    : [axesRaw[2] || 0, axesRaw[3] || 0];
+  const view = {
+    id: rawGp.id || '',
+    mapping: rawGp.mapping || '',
+    index: rawGp.index,
+    connected: rawGp.connected !== false,
+    axes,
+    buttons: gpSplitButtons(rawGp, half),
+  };
+  const info = {
+    kind: 'joycon', side: half,
+    label: `Joy-Con (${half})`,
+    badge: `组合拆分 · 横持${half === 'L' ? '左' : '右'} Joy-Con`,
+  };
+  const profile = {
+    axesRot: 'none',
+    pullBtns: half === 'L' ? [4, 6, 12, 13, 14, 15] : [0, 1, 2, 3, 5, 7],
+    dropBtns: half === 'L' ? [10] : [11],
+    dpad: half === 'L',
+    menuBtns: [half === 'L' ? 8 : 9],
+    standard: true,
+    splitHalf: half,
+  };
+  return {
+    slot: base * 10 + (half === 'L' ? 1 : 2),
+    gp: view,
+    info, profile,
+    rawGp,
+    rawSlot: base,
+    virtualHalf: half,
+  };
+}
+
+function refreshGpNotes() {
+  const hot = $('gp-hotplug-note');
+  if (hot) {
+    hot.hidden = !gpHotplugText;
+    hot.textContent = gpHotplugText;
+  }
+  const diag = $('gp-diag');
+  if (diag) diag.textContent = gpDiagText;
 }
 
 // 每帧调用：刷新连接列表、过滤合并款、恢复/自动分配、确认检测、菜单键边沿、菜单导航、连接界面实时输入
 function refreshGamepads(dt = 0.016) {
-  const raw = navigator.getGamepads ? navigator.getGamepads() : [];
+  let raw = [];
+  try { raw = navigator.getGamepads ? navigator.getGamepads() : []; } catch (_) { raw = []; }
+  const rawLen = Math.max(raw.length || 0, 4);
+  const slotStatus = [];
+  for (let i = 0; i < rawLen; i++) {
+    const g = raw[i];
+    if (!g) slotStatus.push(`#${i}空`);
+    else if (g.connected === false) slotStatus.push(`#${i}未就绪`);
+    else slotStatus.push(`#${i}${typeof g.index === 'number' && g.index !== i ? `(index ${g.index})` : ''}已连接`);
+  }
   const detected = [];
   const usedSlots = new Set();
   const seenPads = new Set();
-  for (let i = 0; i < raw.length; i++) {
+  for (let i = 0; i < rawLen; i++) {
     const gp = raw[i];
     if (!gp || gp.connected === false) continue;
     if (seenPads.has(gp)) continue; // 同一对象被重复暴露时只取一次
@@ -611,20 +701,26 @@ function refreshGamepads(dt = 0.016) {
     }
     usedSlots.add(slot);
     const info = classifyGamepad(gp);
-    detected.push({ slot, gp, info, profile: profileFor(info, gp) });
+    detected.push({ slot, gp, info, profile: profileFor(info, gp), rawGp: gp, rawSlot: slot });
   }
-  // 过滤 macOS 合并款 Joy-Con Pair：只要同时存在独立 Joy-Con 条目就忽略合并款，避免重复占用角色；
-  // 若只检测到合并款（没有独立条目），则保留为一个标准手柄使用。
+  // 处理合并款 Joy-Con：
+  // ① 同时存在独立 Joy-Con 条目 → 忽略合并款，避免同一组 Joy-Con 重复占位；
+  // ② 只有合并款（很多浏览器/系统把两只 Joy-Con 合并成一个条目）→ 虚拟拆成左右两只独立 Joy-Con 使用。
   const hasIndividualJc = detected.some(e => e.info.kind === 'joycon');
   const list = [];
   gpIgnoredPairs = 0;
   for (const e of detected) {
-    if (e.info.kind === 'joycon-pair' && hasIndividualJc) {
-      gpIgnoredPairs++;
+    if (e.info.kind === 'joycon-pair') {
+      if (hasIndividualJc) {
+        gpIgnoredPairs++;
+        continue;
+      }
+      list.push(makeSplitJoycon(e, 'L'), makeSplitJoycon(e, 'R'));
       continue;
     }
     list.push(e);
   }
+  gpDiagText = `浏览器原始接口：${slotStatus.join(' · ')} · 可用手柄 ${list.length} 个`;
   // 设备身份 key：类型 + 左右 + id（同 id 的多个手柄用序号区分），用于跨重连/刷新保持角色
   const occ = {};
   for (const e of list) {
@@ -662,6 +758,18 @@ function refreshGamepads(dt = 0.016) {
     gpAssign[list[i].slot] = resolved[i];
     if (list[i].deviceKey) gpAssignById[list[i].deviceKey] = resolved[i];
   }
+  // 热插拔检测：连接界面开着时出现新设备 → 提示并回到步骤 1 重新确认
+  const hasNewDevice = list.some(e => e.deviceKey && !gpKnownKeys.has(e.deviceKey));
+  if (hasNewDevice && gpScreenOpen) {
+    const newLabels = list.filter(e => e.deviceKey && !gpKnownKeys.has(e.deviceKey)).map(e => e.info.label);
+    gpHotplugText = `检测到新连接：${newLabels.join('、')}，请按任意键确认`;
+    if (gpStep === 2) {
+      gpStep = 1;
+      setGpFocus(null);
+      applyGpStepUI();
+    }
+  }
+  gpKnownKeys = new Set(list.map(e => e.deviceKey));
   gpEntries = list;
   // 步骤 1：任意手柄有输入 → 自动确认对应卡片
   if (gpScreenOpen && gpStep === 1) {
@@ -788,6 +896,7 @@ function applyGpStepUI() {
 
 function goGpStep(n) {
   if (n === 2 && !allGpConfirmed()) return;
+  if (n === 2) gpHotplugText = '';
   gpStep = n;
   setGpFocus(null);
   applyGpStepUI();
@@ -809,6 +918,7 @@ function openGamepadScreen() {
   $('screen-gamepad').classList.remove('hidden');
   gpScreenOpen = true;
   gpStep = 1;
+  gpHotplugText = '';
   for (const k in gpConfirmed) delete gpConfirmed[k]; // 每次打开都先确认手柄
   setGpFocus(null);
   refreshGamepads();
@@ -863,6 +973,7 @@ function renderGpConfirmList() {
       ? `已自动忽略 ${gpIgnoredPairs} 个「Joy-Con 合并款」条目，避免与独立 Joy-Con 重复占用角色`
       : '';
   }
+  refreshGpNotes();
   gpEntries.forEach((e, i) => {
     const ok = isGpConfirmed(e);
     const item = document.createElement('div');
@@ -2038,9 +2149,45 @@ $('btn-gp-reset').addEventListener('click', () => {
   audio.ensure();
   audio.tick();
 });
-// 连接/断开时立即刷新（即使浏览器 event 早于 getGamepads 更新，下一帧也会兜底）
-window.addEventListener('gamepadconnected', () => { gpSig = ''; refreshGamepads(); });
-window.addEventListener('gamepaddisconnected', () => { gpSig = ''; refreshGamepads(); });
+// 连接/断开时立即刷新并延时补扫（部分浏览器如 WebKit 的 HID 手柄连接事件有约 500ms 延迟，
+// 或 event 早于 getGamepads 更新，多次补扫确保 Joy-Con + Pro 同时连接时能及时发现新柄）
+function scheduleGpRescans() {
+  for (const t of gpRescanTimers) clearTimeout(t);
+  gpRescanTimers = [120, 450, 900, 1600].map(ms => setTimeout(() => {
+    gpSig = '';
+    refreshGamepads(0);
+    if (gpScreenOpen) {
+      if (gpStep === 1) renderGpConfirmList();
+      else { renderGpList(); updateGpPlan(); }
+    }
+  }, ms));
+}
+window.addEventListener('gamepadconnected', () => {
+  gpSig = '';
+  refreshGamepads(0);
+  scheduleGpRescans();
+});
+window.addEventListener('gamepaddisconnected', (e) => {
+  const gp = e && e.gamepad;
+  gpSig = '';
+  refreshGamepads(0);
+  if (gpScreenOpen && gp) {
+    const info = classifyGamepad(gp);
+    gpHotplugText = `手柄已断开：${info.label}`;
+    if (gpStep === 1) renderGpConfirmList();
+    else { renderGpList(); updateGpPlan(); }
+  }
+  scheduleGpRescans();
+});
+// 切回页面/窗口时强制补扫一次，避免后台标签页暂停 rAF 期间漏掉新连接的手柄
+window.addEventListener('focus', () => { gpSig = ''; refreshGamepads(0); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    gpSig = '';
+    refreshGamepads(0);
+    scheduleGpRescans();
+  }
+});
 
 // ================= 触屏控制 =================
 if (isTouchDevice) {
@@ -2461,8 +2608,10 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
       assigned: gpEntries.map(e => ({
         slot: e.slot, player: gpAssign[e.slot], kind: e.info.kind, side: e.info.side,
         label: e.info.label, badge: e.info.badge, confirmed: isGpConfirmed(e),
-        deviceKey: e.deviceKey || '', mapping: e.gp.mapping || '',
+        deviceKey: e.deviceKey || '', mapping: (e.rawGp || e.gp).mapping || '',
         standard: !!e.profile.standard, axesRot: e.profile.axesRot,
+        virtualHalf: e.virtualHalf || '', split: !!e.virtualHalf,
+        rawSlot: e.rawSlot !== undefined ? e.rawSlot : e.slot,
       })),
       ignoredPairs: gpIgnoredPairs,
       screenOpen: gpScreenOpen,
