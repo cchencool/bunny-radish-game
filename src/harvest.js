@@ -53,9 +53,12 @@ function makeCropMesh(type) {
   return g;
 }
 
-export function createHarvest(scene) {
+export function createHarvest(scene, opts = {}) {
+  const bx = opts.x !== undefined ? opts.x : BASKET_X;
+  const bz = opts.z !== undefined ? opts.z : BASKET_Z;
+  const baseScale = opts.small ? 0.72 : 1;
   const group = new THREE.Group();
-  group.position.set(BASKET_X, 0, BASKET_Z);
+  group.position.set(bx, 0, bz);
   scene.add(group);
 
   // 小木筐：底板 + 四块围板 + 四根角柱
@@ -86,16 +89,22 @@ export function createHarvest(scene) {
     crate.add(post);
   }
 
-  // 计数牌（canvas 贴图 sprite，随筐缩放）
-  const signCanvas = document.createElement('canvas');
-  signCanvas.width = 256;
-  signCanvas.height = 128;
-  const signTex = new THREE.CanvasTexture(signCanvas);
-  signTex.colorSpace = THREE.SRGBColorSpace;
-  const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTex, transparent: true }));
-  sign.scale.set(2.6, 1.3, 1);
-  sign.position.set(0, 2.1, 0);
-  group.add(sign);
+  // 计数牌（canvas 贴图 sprite，随筐缩放）；练习筐等可不挂
+  let sign = null;
+  let signCtx = null;
+  let signTex = null;
+  if (opts.sign !== false) {
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 256;
+    signCanvas.height = 128;
+    signCtx = signCanvas.getContext('2d');
+    signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTex, transparent: true }));
+    sign.scale.set(2.6, 1.3, 1);
+    sign.position.set(0, 2.1, 0);
+    group.add(sign);
+  }
 
   const pile = new THREE.Group();
   group.add(pile);
@@ -103,7 +112,8 @@ export function createHarvest(scene) {
   let pulse = 0; // 新增萝卜时整筐弹一下
 
   function drawSign() {
-    const ctx = signCanvas.getContext('2d');
+    if (!signCtx) return;
+    const ctx = signCtx;
     ctx.clearRect(0, 0, 256, 128);
     ctx.fillStyle = 'rgba(62,39,18,0.85)';
     ctx.beginPath();
@@ -136,7 +146,7 @@ export function createHarvest(scene) {
 
   function updateScale() {
     // 越堆越大：整筐（含萝卜堆）按数量对数放大
-    const s = 1 + Math.log10(1 + count) * 0.55;
+    const s = baseScale * (1 + Math.log10(1 + count) * 0.55);
     crate.scale.setScalar(s * (1 + pulse * 0.12));
     pile.scale.setScalar(s);
   }
@@ -186,7 +196,14 @@ export function createHarvest(scene) {
     }
   }
 
+  function destroy() {
+    reset();
+    scene.remove(group);
+  }
+
+  function setVisible(v) { group.visible = v; }
+
   drawSign();
   updateScale();
-  return { add, reset, update, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, x: BASKET_X, z: BASKET_Z };
+  return { add, reset, update, destroy, setVisible, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, x: bx, z: bz };
 }

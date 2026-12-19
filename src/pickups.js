@@ -381,6 +381,13 @@ function buildMesh(kind) {
 export function createPickupManager(scene) {
   const pickups = [];
   let spawnTimer = 4;
+  // 持续模式：道具不过期、同屏满额（默认 4）就停刷新
+  let expire = true;
+  let cap = 4;
+  function configure(opts) {
+    expire = opts.expire !== false;
+    cap = opts.cap || 4;
+  }
 
   function spawn(forceKind, px, pz) {
     const pool = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
@@ -391,19 +398,19 @@ export function createPickupManager(scene) {
     const z = pz !== undefined ? pz : -9 + Math.random() * 18;
     mesh.position.set(x, 1.1, z);
     scene.add(mesh);
-    pickups.push({ kind, mesh, x, z, life: 12, phase: Math.random() * 6 });
+    pickups.push({ kind, mesh, x, z, life: expire ? 12 : Infinity, phase: Math.random() * 6 });
   }
 
   function update(dt, t, onCollect) {
     spawnTimer -= dt;
-    // 道具更密集：同屏最多 4 个，5~10 秒刷一个
-    if (spawnTimer <= 0 && pickups.length < 4) {
+    // 同屏最多 cap 个；持续模式下未捡满 cap 个前持续刷新，满额则停刷
+    if (spawnTimer <= 0 && pickups.length < cap) {
       spawn();
       spawnTimer = 5 + Math.random() * 5;
     }
     for (let i = pickups.length - 1; i >= 0; i--) {
       const p = pickups[i];
-      p.life -= dt;
+      if (expire) p.life -= dt;
       p.mesh.position.y = 1.1 + Math.sin(t * 2.5 + p.phase) * 0.15;
       p.mesh.userData.ring.scale.setScalar(1 + Math.sin(t * 3 + p.phase) * 0.12);
       if (p.life <= 0) {
@@ -412,7 +419,7 @@ export function createPickupManager(scene) {
         continue;
       }
       // 即将消失时闪烁
-      if (p.life < 3) p.mesh.visible = Math.floor(p.life * 6) % 2 === 0;
+      if (expire && p.life < 3) p.mesh.visible = Math.floor(p.life * 6) % 2 === 0;
       if (p.near) onCollect(p.kind, p);
     }
   }
@@ -439,5 +446,5 @@ export function createPickupManager(scene) {
     spawnTimer = 4;
   }
 
-  return { update, checkCollision, collect, clear, spawn, list: pickups };
+  return { update, checkCollision, collect, clear, spawn, configure, list: pickups };
 }

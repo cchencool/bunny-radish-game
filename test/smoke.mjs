@@ -2374,6 +2374,104 @@ try {
   }
   console.log('   ✓ 收获筐与配装：萝卜入筐越堆越高越大；头部/手持/背部/衣服自由组合 + 5 预设套装 + 刷新恢复');
 
+  // ㉘ 玩法模式 / Joy-Con 握持 / 肩键拔取：持续不倒计时道具不消失；练习单萝卜单框搬移；竖持旋转方向；四肩键可拔
+  await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('endless'); G.startGame(); });
+  await sleep(300);
+  const endlessA = await page.evaluate(() => ({ t: window.__GAME__.GAME.timeLeft, run: window.__GAME__.GAME.runTime }));
+  await page.evaluate(() => { window.__GAME__.pickups.spawn('water', 0, 0); });
+  await sleep(900);
+  const endlessB = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const p = G.pickups.list.find(x => x.x === 0 && x.z === 0) || G.pickups.list[0];
+    // Infinity 过 JSON 会变 null，故在页内直接判定
+    return { t: G.GAME.timeLeft, run: G.GAME.runTime, inf: p ? p.life === Infinity : false };
+  });
+  if (endlessB.t !== endlessA.t || endlessB.run <= endlessA.run) {
+    throw new Error(`持续模式应不倒计时且正计时: ${JSON.stringify({ endlessA, endlessB })}`);
+  }
+  if (!endlessB.inf) throw new Error(`持续模式道具不应消失: ${JSON.stringify(endlessB)}`);
+  // 练习：单萝卜单框、拔出扛回框边自动放框计分
+  await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('practice'); G.startGame(); });
+  await sleep(300);
+  const pracA = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return { active: G.radishes.filter(r => r.data.state !== 'off').length, basket: !!G.practiceBasket, moles: G.moles.moles.length };
+  });
+  if (pracA.active !== 1 || !pracA.basket || pracA.moles !== 0) {
+    throw new Error(`练习模式应 1 萝卜+1 框+无鼹鼠: ${JSON.stringify(pracA)}`);
+  }
+  const pracB = await page.evaluate(async () => {
+    const G = window.__GAME__;
+    const rad = G.radishes.find(r => r.data.state !== 'off');
+    G.succeedPull(rad, G.players[0]);
+    const carried = !!G.players[0].carry && rad.data.state === 'carried';
+    const bp = G.practiceBasket;
+    G.players[0].bunny.group.position.set(bp.x + 0.5, 0, bp.z);
+    await new Promise(r => setTimeout(r, 250));
+    return {
+      carried, carryAfter: !!G.players[0].carry, count: G.GAME.radishCount,
+      pile: G.practiceBasket.count, newRipe: G.radishes.some(r => r.data.state === 'ripe' && r.mesh.visible),
+    };
+  });
+  if (!pracB.carried || pracB.carryAfter || pracB.count !== 1 || pracB.pile !== 1 || !pracB.newRipe) {
+    throw new Error(`练习搬回放框流程异常: ${JSON.stringify(pracB)}`);
+  }
+  // Joy-Con 竖持：Chrome 标准单只 R，横持顶键(3)=上，竖持应旋成右
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index, mapping) => ({ id, index, connected: true, mapping, axes: [0, 0], buttons: Array.from({ length: 13 }, () => ({ pressed: false })) });
+    window.__jcStd = mk('Joy-Con (R) (STANDARD GAMEPAD Vendor: 057e Product: 2007)', 0, 'standard');
+    navigator.getGamepads = () => [window.__jcStd];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  const gripH = await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.setGpGrip('h');
+    window.__jcStd.buttons[3].pressed = true;
+    const d = G.moveDir(0);
+    window.__jcStd.buttons[3].pressed = false;
+    return d;
+  });
+  const gripV = await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.setGpGrip('v');
+    window.__jcStd.buttons[3].pressed = true;
+    const d = G.moveDir(0);
+    window.__jcStd.buttons[3].pressed = false;
+    return d;
+  });
+  if (Math.abs(gripH.z + 1) > 0.01 || Math.abs(gripV.x - 1) > 0.01) {
+    throw new Error(`竖持旋转异常: h=${JSON.stringify(gripH)} v=${JSON.stringify(gripV)}`);
+  }
+  // 肩键 ZL/L/ZR/R（Pro 标准索引 4-7）都能触发手动拔取
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.setGameMode('classic'); G.startGame();
+    const mk = (id, index, mapping) => ({ id, index, connected: true, mapping, axes: [0, 0], buttons: Array.from({ length: 13 }, () => ({ pressed: false })) });
+    window.__proSh = mk('057e-2009-Pro Controller', 1, 'standard');
+    navigator.getGamepads = () => [window.__proSh];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  let shoulderOk = true;
+  for (const btn of [4, 5, 6, 7]) {
+    await page.evaluate(b => { window.__proSh.buttons[b].pressed = true; }, btn);
+    await sleep(70);
+    const pull = await page.evaluate(() => window.__GAME__.gpPull(0));
+    await page.evaluate(b => { window.__proSh.buttons[b].pressed = false; }, btn);
+    await sleep(40);
+    if (!pull) { shoulderOk = false; break; }
+  }
+  if (!shoulderOk) throw new Error('Pro 肩键 ZL/L/ZR/R 应都能触发拔取');
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu(); G.setGameMode('classic'); G.setGpGrip('h');
+    navigator.getGamepads = () => []; G.gpDebug.reset();
+  });
+  console.log('   ✓ 玩法模式/握持/肩键：持续不倒计时道具不消失；练习单萝卜单框搬回放框；竖持旋转方向；四肩键可拔');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

@@ -320,11 +320,19 @@ if (pullMode !== 'mash' && pullMode !== 'hold') pullMode = 'mash';
 let autoPull = localStorage.getItem('bunnyRadishAutoPull') === '1'; // 正面贴近成熟萝卜自动开拔
 let pullTouchHold = false; // 手机按钮按住状态
 let holdSoundTimer = 0;
+// 玩法模式：classic=限时挑战 | endless=时间无限+道具不消失（场上满额停刷） | practice=单萝卜单框搬移练习（无鼹鼠/道具/计时）
+let gameMode = localStorage.getItem('bunnyRadishGameMode');
+if (gameMode !== 'endless' && gameMode !== 'practice') gameMode = 'classic';
+// Joy-Con 握持：h=横持（默认，侧躺映射）/ v=竖持（竖直握姿，方向按键与摇杆整体顺时针转 90°）
+let gpGrip = localStorage.getItem('bunnyRadishGpGrip') === 'v' ? 'v' : 'h';
+// 练习模式的筐
+let practiceBasket = null;
 
 const GAME = {
   state: 'menu', // menu | playing | paused | over
   score: 0,
   timeLeft: DIFF.time,
+  runTime: 0, // 持续/练习模式的已用时间（正计时）
   radishCount: 0,
   maxCombo: 0,
   best: parseInt(localStorage.getItem('bunnyRadishBest') || '0', 10),
@@ -366,6 +374,7 @@ function makePlayer(idx) {
     moving: false,
     slots: [null, null], // 装备格：最多 2 件道具
     hintT: 0,
+    carry: null, // 练习模式：头顶扛着的萝卜 { rad }
   };
 }
 function resetPlayers() {
@@ -570,6 +579,16 @@ function isNonGamepadDevice(info, gp) {
   return /\b(keyboard|kbd|mouse|touchpad|trackpad|presenter|remote)\b|link[-_ ]?km\b/i.test(low);
 }
 
+// 肩键并入：保证 ZL/L/ZR/R 四族肩键（标准索引 4-7）都能触发拔取
+function mergeShoulders(btns) {
+  return Array.from(new Set([...(btns || []), 4, 5, 6, 7]));
+}
+// Joy-Con 配置收尾：肩键补全（竖持的整体 90° 旋转在 readGamepad 输出端统一处理，避免 dirMap 二次旋转）
+function finishJoyconProfile(prof) {
+  prof.pullBtns = mergeShoulders(prof.pullBtns);
+  return prof;
+}
+
 function profileFor(info, gp) {
   // Chrome 任天堂驱动对单只 Joy-Con 已重映射为「横持」标准布局（id 带 Vendor: 057e Product: 2007 等）：
   // 摇杆与按键都已由浏览器旋转，此时不能再自行旋转，否则方向会错。
@@ -582,7 +601,7 @@ function profileFor(info, gp) {
       // 浏览器已做横持重映射的单只 Joy-Con：
       // 摇杆直接是标准左摇杆；面板/方向按钮 0-3 已旋转成菱形（0 下 / 1 右 / 2 左 / 3 上），
       // 同样可用于方向控制；肩键（SL/SR→4/5、ZL/ZR→6/7、L/R→8）用于拔萝卜。
-      return {
+      const prof = {
         axesRot: 'none',
         pullBtns: [4, 5, 6, 7, 8],
         dropBtns: [10, 11],
@@ -600,6 +619,7 @@ function profileFor(info, gp) {
         menuNav: { confirm: [1], back: [2], up: [3], down: [0] },
         standard,
       };
+      return finishJoyconProfile(prof);
     }
     const isL = info.side === 'L';
     const isR = info.side === 'R';
@@ -619,7 +639,7 @@ function profileFor(info, gp) {
         { b: 2, x: 0, z: -1 },  // Y → 屏幕上
         { b: 3, x: 1, z: 0 },   // X → 屏幕右
       ];
-    return {
+    const prof = {
       axesRot: isL ? 'L' : isR ? 'R' : 'none',
       axesAny: standard && !pid,
       // 肩键用于拔取，面板/方向按钮只用于方向控制
@@ -645,6 +665,7 @@ function profileFor(info, gp) {
           : null,
       standard,
     };
+    return finishJoyconProfile(prof);
   }
   if (info.kind === 'pro') {
     return {
@@ -761,7 +782,7 @@ function makeSplitJoycon(pairEntry, half) {
   // 左半（逆时针 90°）：摇杆 x=原Y, y=-原X；方向键 12/13/14/15（物理上/下/左/右）→ 屏幕 左/右/下/上；
   // 右半（顺时针 90°）：摇杆 x=-原Y, y=原X；ABXY → 屏幕上/下/左/右（Y 上 / A 下 / B 左 / X 右）；
   // 肩键（L/ZL、R/ZR 以及 SL/SR）用于拔萝卜，方向按钮仅用于方向控制。
-  const profile = {
+  const profile = finishJoyconProfile({
     axesRot: isL ? 'L' : 'R',
     pullBtns: isL ? [4, 6, 18, 19] : [5, 7, 20, 21],
     dropBtns: [isL ? 10 : 11],
@@ -796,7 +817,7 @@ function makeSplitJoycon(pairEntry, half) {
         : { confirm: [3], back: [0], up: [2], down: [1] },
     standard: true,
     splitHalf: half,
-  };
+  });
   return {
     slot: base * 10 + (half === 'L' ? 1 : 2),
     gp: view,
@@ -1018,6 +1039,10 @@ function readGamepad(pl) {
     for (const d of prof.dirMap) {
       if (b(d.b)) { out.x += d.x; out.z += d.z; }
     }
+  }
+  // 竖持：Joy-Con 的移动向量（摇杆 + 方向按键）整体顺时针转 90°，横持不受影响
+  if (gpGrip === 'v' && entry.info.kind === 'joycon') {
+    const t = out.x; out.x = -out.z; out.z = t;
   }
   // 拔取：边沿触发 onPress（连点模式逐次计），hold 模式另查按住状态
   st.pullNow = prof.pullBtns.some(b);
@@ -1760,6 +1785,11 @@ function updateDrops(dt, t) {
 function succeedPull(rad, pl = players[0]) {
   const type = rad.data.type;
   endPull(pl);
+  // 练习模式：拔出后扛在头上，自己走回筐边放框才算分
+  if (gameMode === 'practice') {
+    practiceCarryStart(pl, rad);
+    return;
+  }
 
   // 连击（按玩家独立计）
   pl.combo += 1;
@@ -1792,11 +1822,13 @@ function succeedPull(rad, pl = players[0]) {
   if (pl.combo >= 2) {
     spawnFloater(wp.setY(by + 2.3), `连击 x${pl.combo}!`, 'big');
   }
-  // 拔萝卜回时间（橡皮筋）：越残越容易续，残局最高 ×2.5
-  const timeBonus = pullTimeBonus(rad.data.type);
-  if (timeBonus > 0) {
-    GAME.timeLeft += timeBonus;
-    spawnFloater(wp.setY(by + 3.0), `⏰ +${Math.round(timeBonus)}s`, 'time');
+  // 拔萝卜回时间（橡皮筋）：越残越容易续，残局最高 ×2.5（仅经典模式）
+  if (gameMode === 'classic') {
+    const timeBonus = pullTimeBonus(rad.data.type);
+    if (timeBonus > 0) {
+      GAME.timeLeft += timeBonus;
+      spawnFloater(wp.setY(by + 3.0), `⏰ +${Math.round(timeBonus)}s`, 'time');
+    }
   }
   // juice：泥土爆发 + 星星 + hit-stop + FOV punch + 高连击旋转跳
   fx.emit('dirt', new THREE.Vector3(rad.data.x, 0.5, rad.data.z), 10, { speed: 2.4, up: 3.0, size: 0.3 });
@@ -1805,6 +1837,34 @@ function succeedPull(rad, pl = players[0]) {
   fovT = 0.18;
   if (pl.combo >= 3) pl.spin = 0.55;
   updateHud();
+}
+
+// 练习模式：把萝卜从田里移到兔子头顶扛着
+function practiceCarryStart(pl, rad) {
+  const plant = rad.data.plant;
+  if (plant.parent) plant.parent.remove(plant);
+  pl.bunny.group.add(plant);
+  plant.position.set(0, 2.05, 0);
+  plant.rotation.set(0, 0, 0);
+  plant.scale.setScalar(0.6);
+  plant.visible = true;
+  rad.data.state = 'carried';
+  rad.data.mark.visible = false;
+  pl.carry = { rad };
+  fx.emit('star', new THREE.Vector3(rad.data.x, 1.5, rad.data.z), 6, { speed: 1.6, up: 2, size: 0.3, gravity: 3, life: 0.7 });
+  audio.pop();
+}
+
+// 练习模式：随机位置重新种一根即熟萝卜
+function respawnPracticeRadish(rad) {
+  rad.data.x = -11 + Math.random() * 22;
+  rad.data.z = -7.5 + Math.random() * 15;
+  rad.reset();
+  rad.data.growth = 1;
+  rad.data.state = 'ripe';
+  rad.data.mark.visible = true;
+  rad.data.group.position.set(rad.data.x, 0, rad.data.z);
+  rad.mesh.visible = true;
 }
 
 // 时间橡皮筋：剩余越少，回时越容易触发（残局 ×2.5）
@@ -2076,9 +2136,15 @@ function discardFor(idx) {
 }
 
 function setTimeHud() {
-  const t = Math.max(0, Math.ceil(GAME.timeLeft));
-  dom.time.textContent = t;
-  dom.time.classList.toggle('low', t <= 10);
+  if (gameMode === 'classic') {
+    const t = Math.max(0, Math.ceil(GAME.timeLeft));
+    dom.time.textContent = t;
+    dom.time.classList.toggle('low', t <= 10);
+  } else {
+    // 持续/练习：正计时，不倒计时
+    dom.time.textContent = Math.floor(GAME.runTime);
+    dom.time.classList.remove('low');
+  }
 }
 
 // ================= 流程控制 =================
@@ -2124,6 +2190,27 @@ function startGame() {
   flyAnimations.length = 0;
   harvest.reset(); // 新一局收获筐重新堆
   for (const rad of radishes) rad.reset();
+  // --- 玩法模式分支 ---
+  GAME.runTime = 0;
+  pickups.configure(gameMode === 'endless' ? { expire: false } : { expire: true });
+  if (practiceBasket) { practiceBasket.destroy(); practiceBasket = null; }
+  harvest.setVisible(gameMode !== 'practice');
+  if (gameMode === 'practice') {
+    // 场上只留一根萝卜：随机位置即熟；其余隐藏；练习筐随机摆放
+    const active = radishes[Math.floor(Math.random() * radishes.length)];
+    for (const rad of radishes) {
+      if (rad === active) continue;
+      rad.data.state = 'off';
+      rad.mesh.visible = false;
+    }
+    practiceBasket = createHarvest(scene, {
+      x: -6 + Math.random() * 12,
+      z: -5 + Math.random() * 10,
+      sign: false,
+      small: true,
+    });
+    respawnPracticeRadish(active);
+  }
   dom.buff.classList.add('hidden');
   document.getElementById('slot-ui').classList.remove('hidden');
   updateSlotHud();
@@ -2216,8 +2303,16 @@ function backToMenu() {
   GAME.state = 'menu';
   audio.stopBgm();
   for (const pl of players) endPull(pl);
+  for (const pl of players) {
+    if (pl.carry) { // 练习模式扛着的萝卜归还原位
+      pl.carry.rad.data.group.add(pl.carry.rad.data.plant);
+      pl.carry = null;
+    }
+  }
   moles.clear();
   pickups.clear();
+  if (practiceBasket) { practiceBasket.destroy(); practiceBasket = null; }
+  harvest.setVisible(true);
   harvest.reset();
   dom.screenPause.classList.add('hidden');
   dom.screenOver.classList.add('hidden');
@@ -2291,6 +2386,45 @@ document.querySelectorAll('.autopull-btn').forEach(btn => {
   });
 });
 refreshAutoPullUI();
+
+// ---------- 玩法模式：经典 / 持续 / 练习 ----------
+const GAME_MODE_DESCS = {
+  classic: '限时挑战：倒计时结束结算；道具 12 秒后消失；鼹鼠来袭',
+  endless: '持续模式：时间无限、道具不消失；场上未捡的道具满 4 个就停刷新',
+  practice: '练习模式：只有 1 根萝卜和 1 个框，无鼹鼠/道具/计时；拔出后自己扛回框边放框计分，练方向控制',
+};
+function refreshGameModeUI() {
+  document.querySelectorAll('.game-btn').forEach(b => b.classList.toggle('active', b.dataset.gm === gameMode));
+  $('game-mode-desc').textContent = GAME_MODE_DESCS[gameMode];
+}
+document.querySelectorAll('.game-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    gameMode = btn.dataset.gm;
+    localStorage.setItem('bunnyRadishGameMode', gameMode);
+    refreshGameModeUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+refreshGameModeUI();
+
+// ---------- Joy-Con 握持：横持 / 竖持 ----------
+function refreshGripUI() {
+  document.querySelectorAll('.grip-btn').forEach(b => b.classList.toggle('active', b.dataset.grip === gpGrip));
+  $('grip-desc').textContent = gpGrip === 'v'
+    ? '竖持：方向按键与摇杆按竖直握姿整体旋转 90°（顶键=上）；肩键仍为拔取键'
+    : '横持（默认）：方向按键按侧躺握姿映射';
+}
+document.querySelectorAll('.grip-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    gpGrip = btn.dataset.grip;
+    localStorage.setItem('bunnyRadishGpGrip', gpGrip);
+    refreshGripUI();
+    audio.ensure();
+    audio.tick();
+  });
+});
+refreshGripUI();
 
 // 小兔形象选择（P1-P4 各自独立）
 const STYLE_DESCS = {
@@ -2629,18 +2763,24 @@ const camOffsetPull = new THREE.Vector3(0, 9.5, 7.5);
 const camTarget = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 function updatePlaying(dt) {
-  // --- 倒计时 ---
-  GAME.timeLeft -= dt;
-  // 残局保底时钟：越残越容易续
-  if (GAME.timeLeft <= 15 && !rescue15) { rescue15 = true; rescueClock(); }
-  if (GAME.timeLeft <= 8 && !rescue8) { rescue8 = true; rescueClock(); }
-  const sec = Math.ceil(GAME.timeLeft);
-  if (sec !== GAME.lastTickSec) {
-    GAME.lastTickSec = sec;
-    setTimeHud();
-    if (sec <= 5 && sec > 0) audio.tick();
+  // --- 计时：经典倒计时；持续/练习正计时不结束 ---
+  if (gameMode === 'classic') {
+    GAME.timeLeft -= dt;
+    // 残局保底时钟：越残越容易续
+    if (GAME.timeLeft <= 15 && !rescue15) { rescue15 = true; rescueClock(); }
+    if (GAME.timeLeft <= 8 && !rescue8) { rescue8 = true; rescueClock(); }
+    const sec = Math.ceil(GAME.timeLeft);
+    if (sec !== GAME.lastTickSec) {
+      GAME.lastTickSec = sec;
+      setTimeHud();
+      if (sec <= 5 && sec > 0) audio.tick();
+    }
+    if (GAME.timeLeft <= 0) { gameOver(); return; }
+  } else {
+    GAME.runTime += dt;
+    const sec = Math.floor(GAME.runTime);
+    if (sec !== GAME.lastTickSec) { GAME.lastTickSec = sec; setTimeHud(); }
   }
-  if (GAME.timeLeft <= 0) { gameOver(); return; }
 
   // --- 双倍得分 buff ---
   if (GAME.fertTimer > 0) {
@@ -2779,6 +2919,31 @@ function updatePlaying(dt) {
         }
       }
     }
+
+    // 练习模式：扛着萝卜走到筐边自动放框计分，并随机补种下一根
+    if (gameMode === 'practice' && pl.carry && practiceBasket) {
+      const bp = practiceBasket;
+      const d = Math.hypot(bp.x - b.group.position.x, bp.z - b.group.position.z);
+      if (d < 1.5) {
+        const rad = pl.carry.rad;
+        const mult = GAME.fertTimer > 0 ? 2 : 1;
+        const gained = Math.round(rad.data.type.score * mult);
+        pl.pulls += 1;
+        GAME.score += gained;
+        pl.score += gained;
+        GAME.radishCount += 1;
+        practiceBasket.add(rad.data.type);
+        rad.data.group.add(rad.data.plant); // 萝卜归还田里对象
+        respawnPracticeRadish(rad);
+        pl.carry = null;
+        spawnFloater(new THREE.Vector3(bp.x, 2.2, bp.z), `+${gained} 🧺 入筐`, 'big');
+        fx.emit('star', new THREE.Vector3(bp.x, 1.4, bp.z), 8, { speed: 1.8, up: 2.4, size: 0.3, gravity: 3, life: 0.7 });
+        audio.pop();
+        updateHud();
+      } else {
+        rad.data.plant.position.y = 2.05 + Math.sin(elapsed * 6) * 0.06; // 扛着上下微晃
+      }
+    }
   }
 
   // 装备格倒计时 HUD：仅在有道具或本帧刚过期时刷新，避免 0.2s 节流造成显示提前/滞后，也不空转 DOM
@@ -2824,7 +2989,8 @@ function updatePlaying(dt) {
     }
   }
 
-  // --- 鼹鼠 ---
+  // --- 鼹鼠（练习模式无鼹鼠） ---
+  if (gameMode !== 'practice') {
   moleTimer -= dt;
   if (moleTimer <= 0) {
     const ripeCount = radishes.filter(r => r.data.state === 'ripe').length;
@@ -2856,23 +3022,25 @@ function updatePlaying(dt) {
   moles.update(dt * (slowMoles ? 0.5 : 1), elapsed, radishes, handleMoleEvent, camera, playerMid(),
     () => players.some(pl => hasItem(pl, 'umbrella')));
   checkMoleCollision();
+  }
   minimap.update({
     radishes, moles: moles.moles, burrows: moles.burrows,
     plugged: i => moles.isPlugged(i), players, t: elapsed,
   });
 
-  // --- 道具 ---
-  // 收集判定按玩家各自做（near 标志是单布尔，多人共用会被覆盖）
-  pickups.update(dt, elapsed, null);
-  for (const pl of players) {
-    for (const p of [...pickups.list]) {
-      const d = Math.hypot(p.x - pl.bunny.group.position.x, p.z - pl.bunny.group.position.z);
-      if (d < 1.0) handlePickup(p.kind, p);
+  // --- 道具（练习模式无道具） ---
+  if (gameMode !== 'practice') {
+    // 收集判定按玩家各自做（near 标志是单布尔，多人共用会被覆盖）
+    pickups.update(dt, elapsed, null);
+    for (const pl of players) {
+      for (const p of [...pickups.list]) {
+        const d = Math.hypot(p.x - pl.bunny.group.position.x, p.z - pl.bunny.group.position.z);
+        if (d < 1.0) handlePickup(p.kind, p);
+      }
     }
+    // --- 塞子 ---
+    updateCork(dt, elapsed);
   }
-
-  // --- 塞子 ---
-  updateCork(dt, elapsed);
 }
 
 function animate() {
@@ -2992,6 +3160,13 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
   setPullMode: m => { pullMode = m; refreshModeUI(); },
   setAutoPull: v => { autoPull = !!v; refreshAutoPullUI(); },
   getAutoPull: () => autoPull,
+  getGameMode: () => gameMode,
+  setGameMode: m => { gameMode = m; refreshGameModeUI(); },
+  getGpGrip: () => gpGrip,
+  setGpGrip: g => { gpGrip = g; refreshGripUI(); },
+  get practiceBasket() { return practiceBasket; },
+  moveDir: i => readMoveDir(players[i]),
+  gpPull: i => gpState[i].pullNow,
   setBunnyStyle: k => {
     if (!BUNNY_STYLES[k]) return;
     bunnyStyles[0] = k;

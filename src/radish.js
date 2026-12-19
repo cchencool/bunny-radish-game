@@ -218,7 +218,8 @@ export function createRadish(x, z) {
 
   function update(dt, t) {
     // 已拔起/被偷走/掉地上的萝卜：视觉由外部动画接管
-    if (data.state === 'pulled' || data.state === 'stolen' || data.state === 'stolen-gone' || data.state === 'dropped') return;
+    if (data.state === 'pulled' || data.state === 'stolen' || data.state === 'stolen-gone' || data.state === 'dropped'
+      || data.state === 'off' || data.state === 'carried') return;
     if (data.state === 'growing') {
       bodyMat.emissiveIntensity = 0;
       data.growth = Math.min(1, data.growth + dt / (type.growTime * TUNING.growMult * data.growMult));
