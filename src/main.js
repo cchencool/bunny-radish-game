@@ -1510,54 +1510,62 @@ function pollGpMenuNav(dt) {
     return;
   }
   if (gpScreenOpen && gpStep === 1) {
-    // 步骤 1：手柄按键用于确认各自卡片；全部确认且松开键后，再按确认键可推进到步骤 2
+    // 步骤 1：手柄按键用于确认各自卡片；全部确认且所有手柄松开确认键后，任意手柄再按确认键可推进到步骤 2
     const root = $('screen-gamepad');
     ensureGpFocus(root);
-    const entry = gamepadEntryFor(0) || gpEntries[0];
-    if (!entry) return;
-    const gp = entry.gp;
-    const prof = entry.profile;
-    const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
-    const confirmNow = gpMenuConfirmDown(entry);
-    const backNow = gpMenuBackDown(entry);
-    const confirmEdge = confirmNow && !st.confirm;
-    st.confirm = confirmNow;
-    st.back = backNow;
-    st.dir = '';
+    if (!gpEntries.length) return;
+    let anyConfirmNow = false;
+    let anyConfirmEdge = false;
+    for (const entry of gpEntries) {
+      const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
+      const confirmNow = gpMenuConfirmDown(entry);
+      const backNow = gpMenuBackDown(entry);
+      const confirmEdge = confirmNow && !st.confirm;
+      st.confirm = confirmNow;
+      st.back = backNow;
+      st.dir = '';
+      if (confirmNow) anyConfirmNow = true;
+      if (confirmEdge) anyConfirmEdge = true;
+    }
     if (!allGpConfirmed()) gpNextArmed = false;
-    else if (!confirmNow) gpNextArmed = true;
-    if (confirmEdge && allGpConfirmed() && gpNextArmed && gpFocus && gpFocus.id === 'btn-gp-next') {
+    else if (!anyConfirmNow) gpNextArmed = true;
+    if (anyConfirmEdge && allGpConfirmed() && gpNextArmed && gpFocus && gpFocus.id === 'btn-gp-next') {
       activateGpFocus();
     }
     return;
   }
   const root = activeGpMenuRoot();
   if (!root) { if (gpFocus) setGpFocus(null); return; }
-  // 优先 P1 的手柄；P1 没有分配手柄时退化到第一只连接的手柄
-  const entry = gamepadEntryFor(0) || gpEntries[0];
-  if (!entry) return;
+  if (!gpEntries.length) return;
   ensureGpFocus(root);
-  const gp = entry.gp;
-  const prof = entry.profile;
-  const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
-  const confirmNow = gpMenuConfirmDown(entry);
-  const backNow = gpMenuBackDown(entry);
-  const confirmEdge = confirmNow && !st.confirm;
-  const backEdge = backNow && !st.back;
-  st.confirm = confirmNow;
-  st.back = backNow;
-  if (confirmEdge) { st.dir = ''; activateGpFocus(); return; }
-  if (backEdge) { st.dir = ''; onGpBackNav(); return; }
-  const dir = gpMenuDir(entry);
-  if (dir) {
-    if (dir !== st.dir) { st.dir = dir; st.timer = 0.36; moveGpFocus(root, dir); }
-    else {
-      st.timer -= dt;
-      if (st.timer <= 0) { st.timer = 0.13; moveGpFocus(root, dir); }
+  // 菜单控制对所有已连接手柄生效（不再只认 P1 的手柄）：任意角色都可移动焦点、确认、返回
+  let doConfirm = false;
+  let doBack = false;
+  let dirIntent = '';
+  for (const entry of gpEntries) {
+    const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
+    const confirmNow = gpMenuConfirmDown(entry);
+    const backNow = gpMenuBackDown(entry);
+    const confirmEdge = confirmNow && !st.confirm;
+    const backEdge = backNow && !st.back;
+    st.confirm = confirmNow;
+    st.back = backNow;
+    if (confirmEdge) { st.dir = ''; doConfirm = true; }
+    if (backEdge) { st.dir = ''; doBack = true; }
+    const dir = gpMenuDir(entry);
+    if (dir) {
+      if (dir !== st.dir) { st.dir = dir; st.timer = 0.36; if (!dirIntent) dirIntent = dir; }
+      else {
+        st.timer -= dt;
+        if (st.timer <= 0) { st.timer = 0.13; if (!dirIntent) dirIntent = dir; }
+      }
+    } else {
+      st.dir = '';
     }
-  } else {
-    st.dir = '';
   }
+  if (doConfirm) { activateGpFocus(); return; }
+  if (doBack) { onGpBackNav(); return; }
+  if (dirIntent) moveGpFocus(root, dirIntent);
 }
 
 function onPress(idx = 0) {

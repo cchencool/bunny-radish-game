@@ -1206,6 +1206,61 @@ try {
   const gp18Resumed = await page.evaluate(() => window.__GAME__.GAME.state);
   if (gp18Resumed !== 'playing') throw new Error(`暂停菜单确认继续应恢复游戏: ${gp18Resumed}`);
   console.log('   ✓ P1 手柄控制菜单：摇杆移动焦点 / 拔取键确认 / 摇杆按下返回 / 开始与继续游戏');
+  // 任意角色（非 P1 的 P2 右 Joy-Con）：自身暂停键可暂停并再次按下恢复；暂停菜单与主菜单均可控制
+  const tapJcR = async (btnIdx) => {
+    await page.evaluate(b => { window.__jcR.buttons[b].pressed = true; }, btnIdx);
+    await sleep(90);
+    await page.evaluate(b => { window.__jcR.buttons[b].pressed = false; }, btnIdx);
+    await sleep(110);
+  };
+  await page.evaluate(() => { window.__jcR.buttons[9].pressed = true; });
+  await sleep(130);
+  await page.evaluate(() => { window.__jcR.buttons[9].pressed = false; });
+  await sleep(100);
+  let gpAnyState = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gpAnyState !== 'paused') throw new Error(`P2 手柄暂停键应能暂停: ${gpAnyState}`);
+  await page.evaluate(() => { window.__jcR.buttons[9].pressed = true; });
+  await sleep(130);
+  await page.evaluate(() => { window.__jcR.buttons[9].pressed = false; });
+  await sleep(100);
+  gpAnyState = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gpAnyState !== 'playing') throw new Error(`P2 手柄再次按暂停键应恢复继续: ${gpAnyState}`);
+  // 暂停菜单由 P2 手柄控制：A 下移到手柄连接、Y 上移回继续、X 确认继续
+  await page.keyboard.press('Escape');
+  await sleep(220);
+  await tapJcR(1); // A → 菜单下
+  let gpAnyFocus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gpAnyFocus !== 'btn-gp-pause') throw new Error(`P2 手柄应能把暂停菜单焦点下移到手柄连接: ${gpAnyFocus}`);
+  await tapJcR(2); // Y → 菜单上
+  gpAnyFocus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gpAnyFocus !== 'btn-resume') throw new Error(`P2 手柄应能把暂停菜单焦点上移回继续: ${gpAnyFocus}`);
+  await tapJcR(3); // X → 确认
+  await sleep(160);
+  gpAnyState = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gpAnyState !== 'playing') throw new Error(`P2 手柄应能确认暂停菜单继续游戏: ${gpAnyState}`);
+  // 主菜单由 P2 手柄控制：下移/上移焦点并确认开始游戏
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(220);
+  gpAnyFocus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gpAnyFocus !== 'btn-start') throw new Error(`主菜单默认应聚焦开始按钮（任意角色菜单）: ${gpAnyFocus}`);
+  await tapJcR(2); // Y → 上移（开始按钮位于主菜单底部）
+  const gpAnyFocusUp = await page.evaluate(() => {
+    const el = document.querySelector('.gp-focus');
+    return el ? (el.id || el.className || 'button') : '';
+  });
+  if (!gpAnyFocusUp || gpAnyFocusUp === 'btn-start') {
+    throw new Error(`P2 手柄应能移动主菜单焦点: ${gpAnyFocusUp}`);
+  }
+  await tapJcR(1); // A → 下移回开始
+  gpAnyFocus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gpAnyFocus !== 'btn-start') throw new Error(`P2 手柄应能把主菜单焦点移回开始按钮: ${gpAnyFocus}`);
+  await tapJcR(3); // X → 确认开始
+  await sleep(300);
+  const gpAnyStart = await page.evaluate(() => ({ st: window.__GAME__.GAME.state, n: window.__GAME__.players.length }));
+  if (gpAnyStart.st !== 'playing' || gpAnyStart.n !== 2) {
+    throw new Error(`P2 手柄应能从主菜单确认开始 2 人游戏: ${JSON.stringify(gpAnyStart)}`);
+  }
+  console.log('   ✓ 任意角色控制：P2 暂停键可暂停/再次按下恢复；P2 可操作暂停菜单与主菜单（移动焦点、确认）');
 
   // 独立全屏：PWA manifest + 全屏按钮 + 开始自动进入全屏 + fullscreenchange 状态
   const fs18Static = await page.evaluate(() => {
