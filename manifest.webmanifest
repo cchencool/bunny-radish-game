@@ -1,0 +1,19 @@
+{
+  "name": "小兔拔萝卜 · Bunny Radish Pop",
+  "short_name": "小兔拔萝卜",
+  "description": "3D 拔萝卜休闲小游戏，支持 1-4 人、手柄与全屏游玩",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone", "minimal-ui"],
+  "background_color": "#8fd16a",
+  "theme_color": "#8fd16a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

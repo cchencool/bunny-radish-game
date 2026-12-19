@@ -317,6 +317,23 @@ body {
 .gp-tool-btn:hover { transform: translateY(-2px); background: var(--paper2); }
 .gp-tool-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(43,35,32,.45); }
 
+/* ---------- 全屏（独立全屏按钮与提示） ---------- */
+.fs-btn-text {
+  display: block; width: 100%; margin-top: 10px; padding: 10px; font-size: 15px; font-weight: 900;
+  color: #8a7460; font-family: inherit; background: #fff; border: 3px solid var(--ink); border-radius: 14px;
+  cursor: pointer; box-shadow: 0 4px 0 rgba(43,35,32,.45); transition: all .12s;
+}
+.fs-btn-text:hover { transform: translateY(-2px); background: var(--paper2); }
+.fs-btn-text:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(43,35,32,.45); }
+.fs-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.5; font-weight: 700; color: #b08d68; text-align: left; }
+body.fs-unsupported .fs-btn, body.fs-unsupported .fs-btn-text { display: none !important; }
+
+/* ---------- 手柄菜单导航高亮 ---------- */
+.gp-focus {
+  outline: 4px solid #2f6df9 !important; outline-offset: 3px; position: relative; z-index: 5;
+  filter: brightness(1.04);
+}
+
 /* ---------- 结算 ---------- */
 .over-stats { display: flex; justify-content: space-around; margin: 14px 0 4px; }
 .stat-num { font-size: 34px; font-weight: 900; color: var(--carrot-deep); text-shadow: 2px 2px 0 #ffd8a8; }

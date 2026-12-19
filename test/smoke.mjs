@@ -1031,6 +1031,184 @@ try {
   }
   console.log('   ✓ 手柄：连接界面确认角色 / 多 Joy-Con 各控一兔（横持旋转）/ Pro 手柄 / +- 唤出菜单');
 
+  // ⑱ 左右 Joy-Con 独立设为 P2/P3 · P1 手柄操作菜单 · 独立全屏
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true,
+      axes: [0, 0],
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false })),
+    });
+    window.__jcL = mk('057e-2006-Joy-Con (L)', 0);
+    window.__jcR = mk('057e-2007-Joy-Con (R)', 1);
+    navigator.getGamepads = () => [window.__jcL, window.__jcR];
+    G.gpDebug.reset();
+  });
+  await sleep(170);
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(100);
+  await page.click('.count-btn[data-count="3"]');
+  await sleep(100);
+  await page.click('#btn-gp-menu');
+  await sleep(150);
+  // 左 Joy-Con → P2（与右 Joy-Con 原 P2 互换），右 Joy-Con → P3
+  await page.click('#gp-list .gp-item[data-slot="0"] .gp-player-btn[data-player="1"]');
+  await sleep(110);
+  await page.click('#gp-list .gp-item[data-slot="1"] .gp-player-btn[data-player="2"]');
+  await sleep(110);
+  const gp18Assign = await page.evaluate(() => window.__GAME__.gpDebug.state().assigned);
+  const gp18L = gp18Assign.find(x => x.slot === 0);
+  const gp18R = gp18Assign.find(x => x.slot === 1);
+  if (!gp18L || !gp18R || gp18L.side !== 'L' || gp18R.side !== 'R' || gp18L.player !== 1 || gp18R.player !== 2) {
+    throw new Error(`左右 Joy-Con 应可分别设为 P2 / P3: ${JSON.stringify(gp18Assign)}`);
+  }
+  await page.click('#btn-gp-done');
+  await sleep(110);
+  await page.click('#btn-start');
+  await sleep(300);
+  const gp18Count = await page.evaluate(() => window.__GAME__.players.length);
+  if (gp18Count !== 3) throw new Error(`应进入 3 人协作: ${gp18Count}`);
+  const gp18Pos0 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  await page.evaluate(() => { window.__jcL.axes[1] = -1; }); // 左 Joy-Con 横持：native up → 屏幕左
+  await sleep(380);
+  await page.evaluate(() => { window.__jcL.axes[1] = 0; });
+  const gp18Pos1 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  if (gp18Pos0[1] - gp18Pos1[1] < 0.3) {
+    throw new Error(`左 Joy-Con(设为 P2)应移动 P2: ${JSON.stringify([gp18Pos0, gp18Pos1])}`);
+  }
+  if (Math.abs(gp18Pos1[0] - gp18Pos0[0]) > 0.05 || Math.abs(gp18Pos1[2] - gp18Pos0[2]) > 0.05) {
+    throw new Error(`左 Joy-Con 不应移动 P1/P3: ${JSON.stringify([gp18Pos0, gp18Pos1])}`);
+  }
+  await sleep(90);
+  await page.evaluate(() => { window.__jcR.axes[1] = -1; }); // 右 Joy-Con 横持：native up → 屏幕右
+  await sleep(380);
+  await page.evaluate(() => { window.__jcR.axes[1] = 0; });
+  const gp18Pos2 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  if (gp18Pos2[2] - gp18Pos1[2] < 0.3) {
+    throw new Error(`右 Joy-Con(设为 P3)应移动 P3: ${JSON.stringify([gp18Pos1, gp18Pos2])}`);
+  }
+  if (Math.abs(gp18Pos2[0] - gp18Pos1[0]) > 0.05 || Math.abs(gp18Pos2[1] - gp18Pos1[1]) > 0.05) {
+    throw new Error(`右 Joy-Con 不应移动 P1/P2: ${JSON.stringify([gp18Pos1, gp18Pos2])}`);
+  }
+  console.log('   ✓ 左右 Joy-Con：作为 2 个独立手柄，分别设为 P2 / P3 各控对应兔子');
+  // 重置分配：L→P1 / R→P2，测试 P1 手柄控制菜单
+  await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.gpDebug.reset(); });
+  await sleep(180);
+  await page.click('.p-btn[data-p="coop"]');
+  await sleep(100);
+  await page.click('.count-btn[data-count="2"]');
+  await sleep(140);
+  const gp18Focus0 = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp18Focus0 !== 'btn-start') throw new Error(`主菜单默认应聚焦开始按钮: ${gp18Focus0}`);
+  const tapJcL = async (btnIdx) => {
+    await page.evaluate(b => { window.__jcL.buttons[b].pressed = true; }, btnIdx);
+    await sleep(90);
+    await page.evaluate(b => { window.__jcL.buttons[b].pressed = false; }, btnIdx);
+    await sleep(110);
+  };
+  // 左 Joy-Con 确认键（肩键 4）从主菜单开始游戏
+  await tapJcL(4);
+  await sleep(220);
+  const gp18Start = await page.evaluate(() => ({ st: window.__GAME__.GAME.state, n: window.__GAME__.players.length }));
+  if (gp18Start.st !== 'playing' || gp18Start.n !== 2) {
+    throw new Error(`P1 手柄确认键应能从主菜单开始游戏: ${JSON.stringify(gp18Start)}`);
+  }
+  // 暂停后用 P1 手柄菜单导航
+  await page.keyboard.press('Escape');
+  await sleep(220);
+  const gp18PauseFocus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp18PauseFocus !== 'btn-resume') throw new Error(`暂停菜单默认应聚焦继续按钮: ${gp18PauseFocus}`);
+  // 左 Joy-Con 横持摇杆：axes[0] = -1 → 屏幕下移
+  await page.evaluate(() => { window.__jcL.axes[0] = -1; });
+  await sleep(100);
+  await page.evaluate(() => { window.__jcL.axes[0] = 0; });
+  await sleep(120);
+  const gp18Moved = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp18Moved !== 'btn-gp-pause') throw new Error(`摇杆应把焦点从继续移到手柄连接: ${gp18Moved}`);
+  await tapJcL(4); // 确认 → 打开手柄连接
+  await sleep(180);
+  const gp18Open = await page.evaluate(() => ({
+    open: !document.getElementById('screen-gamepad').classList.contains('hidden'),
+    focus: document.querySelector('.gp-focus')?.id || '',
+  }));
+  if (!gp18Open.open || gp18Open.focus !== 'btn-gp-done') {
+    throw new Error(`手柄确认应打开手柄连接并聚焦完成: ${JSON.stringify(gp18Open)}`);
+  }
+  await tapJcL(10); // 摇杆按下 = 返回 → 回到暂停界面
+  await sleep(160);
+  const gp18Back = await page.evaluate(() => ({
+    gpOpen: !document.getElementById('screen-gamepad').classList.contains('hidden'),
+    pause: !document.getElementById('screen-pause').classList.contains('hidden'),
+    focus: document.querySelector('.gp-focus')?.id || '',
+  }));
+  if (gp18Back.gpOpen || !gp18Back.pause || gp18Back.focus !== 'btn-resume') {
+    throw new Error(`摇杆按下应返回暂停菜单并聚焦继续: ${JSON.stringify(gp18Back)}`);
+  }
+  await tapJcL(4); // 确认继续
+  await sleep(200);
+  const gp18Resumed = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp18Resumed !== 'playing') throw new Error(`暂停菜单确认继续应恢复游戏: ${gp18Resumed}`);
+  console.log('   ✓ P1 手柄控制菜单：摇杆移动焦点 / 拔取键确认 / 摇杆按下返回 / 开始与继续游戏');
+
+  // 独立全屏：PWA manifest + 全屏按钮 + 开始自动进入全屏 + fullscreenchange 状态
+  const fs18Static = await page.evaluate(() => {
+    const link = document.querySelector('link[rel="manifest"]');
+    return {
+      manifestHref: link ? link.getAttribute('href') : '',
+      standalone: document.querySelector('meta[name="apple-mobile-web-app-capable"]')?.content || '',
+      buttons: ['btn-fs-hud', 'btn-fs-menu', 'btn-fs-pause', 'btn-fs-over'].every(id => !!document.getElementById(id)),
+    };
+  });
+  const fs18Manifest = await page.evaluate(() => fetch('./manifest.webmanifest').then(r => r.json()));
+  if (!fs18Static.manifestHref || fs18Static.standalone !== 'yes' || !fs18Static.buttons) {
+    throw new Error(`全屏/PWA 静态配置缺失: ${JSON.stringify(fs18Static)}`);
+  }
+  if (fs18Manifest.display !== 'fullscreen') {
+    throw new Error(`manifest 应声明 fullscreen 显示模式: ${JSON.stringify(fs18Manifest)}`);
+  }
+  // 桩化全屏 API 验证状态 UI 切换与按钮/开始游戏调用
+  const fs18Stub = await page.evaluate(() => {
+    window.__fsReq = 0;
+    document.documentElement.requestFullscreen = () => { window.__fsReq++; return Promise.resolve(); };
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => document.documentElement });
+    document.dispatchEvent(new Event('fullscreenchange'));
+    return {
+      isFs: document.body.classList.contains('is-fullscreen'),
+      hudIcon: document.getElementById('btn-fs-hud').textContent,
+      menuLabel: document.getElementById('btn-fs-menu').textContent,
+    };
+  });
+  if (!fs18Stub.isFs || fs18Stub.hudIcon !== '⤢' || !fs18Stub.menuLabel.includes('退出全屏')) {
+    throw new Error(`全屏态 UI 未更新: ${JSON.stringify(fs18Stub)}`);
+  }
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null });
+    Object.defineProperty(document, 'webkitFullscreenElement', { configurable: true, get: () => null });
+    Object.defineProperty(document, 'webkitCurrentFullScreenElement', { configurable: true, get: () => null });
+    document.dispatchEvent(new Event('fullscreenchange'));
+  });
+  await sleep(80);
+  const fs18Off = await page.evaluate(() => ({
+    isFs: document.body.classList.contains('is-fullscreen'),
+    hudIcon: document.getElementById('btn-fs-hud').textContent,
+  }));
+  if (fs18Off.isFs || fs18Off.hudIcon !== '⛶') throw new Error(`退出全屏 UI 未复原: ${JSON.stringify(fs18Off)}`);
+  // 菜单全屏按钮点击 + 开始游戏自动请求全屏
+  await page.evaluate(() => { window.__fsReq = 0; window.__GAME__.backToMenu(); });
+  await sleep(160);
+  await page.click('#btn-fs-menu');
+  await sleep(120);
+  const fs18BtnCount = await page.evaluate(() => window.__fsReq);
+  if (fs18BtnCount !== 1) throw new Error(`全屏按钮应请求全屏一次: ${fs18BtnCount}`);
+  await page.click('#btn-start');
+  await sleep(220);
+  const fs18Auto = await page.evaluate(() => ({ req: window.__fsReq, st: window.__GAME__.GAME.state }));
+  if (fs18Auto.req !== 2 || fs18Auto.st !== 'playing') {
+    throw new Error(`开始游戏应自动请求全屏: ${JSON.stringify(fs18Auto)}`);
+  }
+  console.log('   ✓ 全屏：PWA manifest(fullscreen) / 全屏切换按钮 / 开始自动全屏 / 全屏状态 UI');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

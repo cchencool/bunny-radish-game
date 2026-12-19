@@ -77,7 +77,7 @@
 ```bash
 npm install        # 安装依赖（three / esbuild / puppeteer-core）
 
-npm run build      # esbuild 打包 → dist/（bundle.js + 注入后的 index.html + style.css）
+npm run build      # esbuild 打包 → dist/（bundle.js + 注入后的 index.html + style.css + manifest.webmanifest + icon.svg）
 npm run dev        # esbuild --watch 开发模式（只重打包 JS，不更新 dist/index.html）
 npm run serve      # python3 -m http.server 8788 --directory dist
 npm test           # = node test/smoke.mjs 全量玩法断言
@@ -261,8 +261,10 @@ bunny-radish-game/
 ├── CODE_WIKI.md            # 本文档
 ├── .github/workflows/
 │   └── deploy.yml          # push main → npm ci → build → GitHub Pages 部署
+├── manifest.webmanifest    # PWA 清单（display: fullscreen），构建时拷入 dist/
+├── icon.svg                # 应用图标（胡萝卜），manifest 与构建产物引用
 ├── src/
-│   ├── main.js             # ★ 主循环/状态机/输入/拔取/玩家/塞子/HUD/菜单（1467 行，最大文件）
+│   ├── main.js             # ★ 主循环/状态机/输入/手柄/全屏/拔取/玩家/塞子/HUD/菜单（2093 行，最大文件）
 │   ├── world.js            # 场景构建：天空/灯光/草地/菜地/栅栏/云/花/树/篮/蝴蝶/花瓣
 │   ├── bunny.js            # 兔子程序化建模：BUNNY_STYLES 5 版风格、换装、配色、四肢动画
 │   ├── radish.js           # 作物品种表 + 三种身体造型 + 生长状态机
@@ -273,7 +275,7 @@ bunny-radish-game/
 │   ├── fx.js               # sprite 粒子池（泥土/星星/烟团）
 │   └── audio.js            # WebAudio 合成音效 + 五声音阶 BGM
 ├── test/
-│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（1046 行）
+│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（1224 行）
 │   ├── mobile.mjs          # 移动端摇杆/不滚动断言（390×844 触屏视口）
 │   ├── limbs.mjs           # 四肢造型回归截图
 │   ├── styles.mjs          # 5 版形象截图
@@ -283,7 +285,9 @@ bunny-radish-game/
 └── dist/                   # 构建产物（.gitignore 忽略，CI 现场构建）
     ├── index.html          # 由根 index.html 经 sed 改写脚本路径生成
     ├── bundle.js           # esbuild 单文件 ESM bundle
-    └── style.css           # 拷贝
+    ├── style.css           # 拷贝
+    ├── manifest.webmanifest # 拷贝
+    └── icon.svg            # 拷贝
 ```
 
 ---
@@ -301,7 +305,8 @@ bunny-radish-game/
 | DOM 引用 | L194-213 | `dom` 表集中缓存所有元素 id |
 | 游戏状态 | L215-253 | `DIFFICULTIES` 表、`GAME` 对象、18 根萝卜田初始化（6 列 × 3 行） |
 | 玩家系统 | L255-302 | `makePlayer`/`resetPlayers`/`playerMid` |
-| 输入与手柄 | L304-709 | 键盘事件、`KEYMAPS`、`readMoveDir`；手柄识别/横持旋转/角色分配/连接界面/± 菜单键 |
+| 输入与手柄 | L340-930 | 键盘事件、`KEYMAPS`、`readMoveDir`；手柄识别/横持旋转/角色分配/连接界面/± 菜单键/P1 菜单导航（`.gp-focus`） |
+| 全屏 | L223-280 | `enterFullscreen`/`exitFullscreen`/`toggleFullscreen`/`refreshFullscreenUI`（Fullscreen API + `navigationUI:'hide'` + PWA manifest） |
 | 拔取 | L407-600 | `onPress`/`startPull`/`endPull`/`succeedPull`/`failPull`/回时/保底钟 |
 | 软碰撞 | L602-623 | `resolveCollisions`（兔子 vs 萝卜土堆/篮筐） |
 | 飘字 | L625-639 | `spawnFloater`（世界坐标 → 屏幕 DOM） |
@@ -330,7 +335,8 @@ bunny-radish-game/
 - 手柄系统（每帧 `refreshGamepads()`）：`classifyGamepad(gp)` 按 `id` 识别 Joy-Con（`057e:2006` L / `057e:2007` R，单只横持）、Switch Pro（`057e:2009`）与通用手柄；`profileFor(info)` 给出摇杆旋转（L: x=ay,z=-ax；R: x=-ay,z=ax）、拔取键（Joy-Con `0-7,12-15`；Pro `0,1,4,5,6,7`；通用 `0,1,4,5`）、丢弃键（`10,11` 摇杆按下）与是否有十字键（Pro/通用 12-15）。手柄按槽位 `gp.index` 分配角色 `gpAssign[slot] = playerIdx`（-1 不控制），新接入手柄自动分到最低空闲角色位，持久化到 `bunnyRadishGpAssign`。
 - `readGamepad(pl)`：通过 `gamepadEntryFor(pl.idx)` 读取分配给该玩家的手柄；按 profile 旋转摇杆（死区 0.25），边沿触发拔取 `onPress` 并记录 `pullNow` 供 hold 模式，边沿触发丢弃。边沿状态存 `gpState`（4 份）。
 - **菜单键 ±**（buttons `8`/`9`）：`pollGpMenuButtons()` 逐手柄边沿检测 → `onGamepadMenuButton()`：连接界面打开时先关闭界面；`playing`/`paused` 调 `togglePause()`；`over` 调 `backToMenu()`。
-- **手柄连接界面**（`#screen-gamepad`）：`openGamepadScreen()`/`closeGamepadScreen()`；`renderGpList()` 渲染每只手柄卡片（名称/类型徽章/角色分配按钮/实时输入），`setGpAssign()` 分配或与已占用角色互换，`resetGpAssign()` 清空重分；`updateGpLive()` 每帧高亮有输入的手柄；`updateGpSummary()` 更新主菜单摘要与数量徽章。主菜单左栏 `#btn-gp-menu` 与暂停界面 `#btn-gp-pause` 均可打开。
+- **手柄连接界面**（`#screen-gamepad`）：`openGamepadScreen()`/`closeGamepadScreen()`；`renderGpList()` 渲染每只手柄卡片（名称/类型徽章/角色分配按钮/实时输入），`setGpAssign()` 分配或与已占用角色互换，`resetGpAssign()` 清空重分；`updateGpLive()` 每帧高亮有输入的手柄；`updateGpSummary()` 更新主菜单摘要与数量徽章。主菜单左栏 `#btn-gp-menu` 与暂停界面 `#btn-gp-pause` 均可打开。左右 Joy-Con 各自独立成卡，均可分配 P1-P4（含 P3）。
+- **P1 手柄菜单导航**（`pollGpMenuNav(dt)`）：非 `playing` 状态时取 P1 分配的手柄（否则第一只连接的手柄）控制当前可见 screen（连接界面/暂停/结算/主菜单）。`ensureGpFocus` 套用默认焦点（开始/继续/完成/重来）；`gpMenuDir` 读摇杆（Joy-Con 横持按 L/R 旋转）或十字键方向，`moveGpFocus` 按屏幕空间方向找最近可聚焦按钮；`setGpFocus` 切换 `.gp-focus` 蓝框并滚动入视口；拔取键边沿 → `activateGpFocus()` 点击当前按钮；摇杆按下（10/11）→ `onGpBackNav()`（关闭连接界面/继续/结算回主菜单）。`renderGpList()` 重建后按 `data-slot`/`data-player` 恢复焦点。`primeGpInputs()` 在 `startGame`/恢复游戏时把当前按住的手柄键记为已按下，避免确认键残留触发拔取/丢弃。
 - 键盘：`Space` → P1 `onPress`；`Enter/NumpadEnter` → 多人时 P2；`KeyR` → P3、`KeyO` → P4（人数够才生效）；`KeyX`/`ShiftRight`/`Numpad0`/`KeyV`/`Semicolon` → 对应玩家丢弃；`KeyP/Escape` → 暂停（连接界面打开时先关闭界面）。失焦/切后台清空按键防卡键；按钮点击后 `blur()` 防空格误触。
 
 **拔取链路**
@@ -633,7 +639,8 @@ graph TD
 | WebGL2 | 渲染 | main.js renderer |
 | CanvasTexture / 2D canvas | 全部程序化贴图与图标 | theme / pickups / world / radish / mole |
 | WebAudio | 音效与 BGM | audio.js |
-| Gamepad API | 手柄系统（Joy-Con 单只横持 / Switch Pro / 通用，角色可分配，± 菜单键） | main.js `refreshGamepads`/`readGamepad` |
+| Gamepad API | 手柄系统（Joy-Con 单只横持 / Switch Pro / 通用，角色可分配，± 菜单键，P1 菜单导航） | main.js `refreshGamepads`/`readGamepad`/`pollGpMenuNav` |
+| Fullscreen API + PWA manifest | 独立全屏（隐藏浏览器标签栏/地址栏，支持添加到主屏幕全屏） | main.js `enterFullscreen`/`refreshFullscreenUI`；`manifest.webmanifest` |
 | Pointer Events + setPointerCapture | 虚拟摇杆 | main.js 触屏区 |
 | localStorage | 偏好持久化 | 见附录 B |
 | requestAnimationFrame | 主循环 | main.js |
@@ -646,7 +653,7 @@ graph TD
 
 | 脚本 | 视口 | 覆盖内容 |
 | --- | --- | --- |
-| [test/smoke.mjs](test/smoke.mjs)（1046 行，主力） | 1280×800 | ① 加载与初始化 ② 菜单截图 ③ 难度/拔取方式切换 UI ④ 开始游戏 ⑤ 移动位移 ⑥ 防穿模（兔子 vs 土堆）⑦ 强制成熟→连点拔起→得分/粒子 ⑧ 拔起飞行动画 ⑨ 拔取中移动取消 ⑩ 长按蓄力（上涨/回落/蓄满）⑪ 暂停/恢复 ⑫ 结束流程 ⑬ 再来一局 ⑭ 描边网格存在性 ⑮ 鼹鼠全套（钻出/进度条/塞子堵洞与推出不变量/时钟 +8s/密度/小地图/橡皮筋回时/出洞预告/红!标记/保底钟/追夺掉落拾起/顶赃走/回洞避塞/偷取中吓跑留地 +5/先拔竞态（鼹鼠放弃空手逃）/软碰撞 ≥0.5）⑯ 2P/4P（协作对战/配件/装备格满槽拒捡/手柄 P2/塞子 P2 携带/人数与 P3·P4 键区/4 行 HUD/等权重运镜）⑰ 手柄系统（连接界面确认角色与互换/多 Joy-Con 各控一兔与横持旋转/Pro 手柄识别与操作/+− 唤出关闭暂停菜单）。末尾汇总检查全程 `pageerror` |
+| [test/smoke.mjs](test/smoke.mjs)（1224 行，主力） | 1280×800 | ① 加载与初始化 ② 菜单截图 ③ 难度/拔取方式切换 UI ④ 开始游戏 ⑤ 移动位移 ⑥ 防穿模（兔子 vs 土堆）⑦ 强制成熟→连点拔起→得分/粒子 ⑧ 拔起飞行动画 ⑨ 拔取中移动取消 ⑩ 长按蓄力（上涨/回落/蓄满）⑪ 暂停/恢复 ⑫ 结束流程 ⑬ 再来一局 ⑭ 描边网格存在性 ⑮ 鼹鼠全套（钻出/进度条/塞子堵洞与推出不变量/时钟 +8s/密度/小地图/橡皮筋回时/出洞预告/红!标记/保底钟/追夺掉落拾起/顶赃走/回洞避塞/偷取中吓跑留地 +5/先拔竞态（鼹鼠放弃空手逃）/软碰撞 ≥0.5）⑯ 2P/4P（协作对战/配件/装备格满槽拒捡/手柄 P2/塞子 P2 携带/人数与 P3·P4 键区/4 行 HUD/等权重运镜）⑰ 手柄系统（连接界面确认角色与互换/多 Joy-Con 各控一兔与横持旋转/Pro 手柄识别与操作/+− 唤出关闭暂停菜单）⑱ 左右 Joy-Con 设 P2/P3 独立控制 + P1 手柄菜单导航（移动焦点/确认/返回/开始与继续）+ 独立全屏（manifest/按钮/开始自动全屏/状态 UI）。末尾汇总检查全程 `pageerror` |
 | [test/mobile.mjs](test/mobile.mjs) | 390×844 触屏 | 摇杆待机可见、可拖动、页面不滚动、小地图可见 |
 | [test/limbs.mjs](test/limbs.mjs) | 900×700 | 四肢造型 4 姿态截图（idle/front/pull/top），`__FREEZE_CAM__` 冻结相机 |
 | [test/styles.mjs](test/styles.mjs) | 900×700 | 5 版兔子形象逐一截图 |

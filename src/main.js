@@ -220,6 +220,66 @@ const dom = {
 
 const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 
+// ================= 全屏（独立全屏，像 PPT 播放一样隐藏浏览器标签栏/地址栏） =================
+const fsDocEl = document.documentElement;
+function fsSupported() {
+  return !!(fsDocEl.requestFullscreen || fsDocEl.webkitRequestFullscreen || fsDocEl.webkitRequestFullScreen);
+}
+function isFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement || document.webkitCurrentFullScreenElement);
+}
+function isStandaloneApp() {
+  const mm = window.matchMedia;
+  return !!(window.navigator.standalone === true
+    || (mm && (mm('(display-mode: standalone)').matches || mm('(display-mode: fullscreen)').matches)));
+}
+async function enterFullscreen() {
+  if (isFullscreen()) return true;
+  if (!fsSupported()) return false;
+  try {
+    if (fsDocEl.requestFullscreen) await fsDocEl.requestFullscreen({ navigationUI: 'hide' });
+    else if (fsDocEl.webkitRequestFullscreen) await fsDocEl.webkitRequestFullscreen();
+    else if (fsDocEl.webkitRequestFullScreen) await fsDocEl.webkitRequestFullScreen();
+    return true;
+  } catch (_) { return false; } // 浏览器拒绝（无用户手势/策略禁止）时静默降级
+}
+async function exitFullscreen() {
+  if (!isFullscreen()) return;
+  try {
+    if (document.exitFullscreen) await document.exitFullscreen();
+    else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+    else if (document.webkitCancelFullScreen) await document.webkitCancelFullScreen();
+  } catch (_) { /* 忽略 */ }
+}
+async function toggleFullscreen() {
+  if (isFullscreen()) await exitFullscreen();
+  else await enterFullscreen();
+  refreshFullscreenUI();
+}
+function refreshFullscreenUI() {
+  const fs = isFullscreen();
+  const canFs = fsSupported();
+  const standalone = isStandaloneApp();
+  document.body.classList.toggle('is-fullscreen', fs);
+  document.body.classList.toggle('fs-unsupported', !canFs && !standalone);
+  document.querySelectorAll('.fs-btn').forEach(btn => {
+    btn.textContent = fs ? '⤢' : '⛶';
+    btn.title = fs ? '退出全屏' : '全屏（隐藏浏览器标签栏）';
+    btn.setAttribute('aria-label', btn.title);
+  });
+  document.querySelectorAll('.fs-btn-text').forEach(btn => {
+    btn.textContent = fs ? '⤢ 退出全屏' : '⛶ 全屏游玩';
+  });
+  const hint = $('fs-hint');
+  if (hint) hint.hidden = !(!canFs && !standalone);
+  // 全屏/退出全屏后可用视口变化，主动校正画布尺寸（部分浏览器不触发 resize）
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+document.addEventListener('fullscreenchange', refreshFullscreenUI);
+document.addEventListener('webkitfullscreenchange', refreshFullscreenUI);
+
 // ================= 游戏状态 =================
 // 难度配置
 const DIFFICULTIES = {
@@ -397,6 +457,8 @@ let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile }]
 const gpMenuPrev = {}; // slot -> 菜单键上一帧状态（边沿触发）
 let gpSig = null; // 连接/分配签名，变化时刷新摘要与界面
 let gpScreenOpen = false;
+let gpFocus = null; // 手柄菜单导航当前高亮的元素
+const gpNavState = {}; // slot -> { confirm, back, dir, timer } 菜单导航边沿状态
 
 function saveGpAssign() {
   try { localStorage.setItem('bunnyRadishGpAssign', JSON.stringify(gpAssign)); } catch (_) { /* 隐私模式忽略 */ }
@@ -445,8 +507,8 @@ function profileFor(info) {
   return { axesRot: 'none', pullBtns: [0, 1, 4, 5], dropBtns: [10, 11], dpad: true };
 }
 
-// 每帧调用：刷新连接列表、自动分配、菜单键边沿、连接界面实时输入
-function refreshGamepads() {
+// 每帧调用：刷新连接列表、自动分配、菜单键边沿、菜单导航、连接界面实时输入
+function refreshGamepads(dt = 0.016) {
   const raw = navigator.getGamepads ? navigator.getGamepads() : [];
   const list = [];
   for (let i = 0; i < raw.length; i++) {
@@ -482,6 +544,7 @@ function refreshGamepads() {
   }
   gpEntries = list;
   pollGpMenuButtons(list);
+  pollGpMenuNav(dt);
   const sig = list.map(e => `${e.slot}|${e.gp.id || ''}|${gpAssign[e.slot]}`).join(';');
   if (sig !== gpSig) {
     gpSig = sig;
@@ -554,6 +617,20 @@ function readGamepad(pl) {
   return out;
 }
 
+// 从菜单/暂停切回游戏时，把当前按住的键记为「已按下」，避免确认键残留触发拔取/丢弃
+function primeGpInputs() {
+  for (const pl of players) {
+    const st = gpState[pl.idx];
+    st.pullNow = false;
+    st.prev = {};
+    const entry = gamepadEntryFor(pl.idx);
+    if (!entry) continue;
+    const b = i => !!(entry.gp.buttons && entry.gp.buttons[i] && entry.gp.buttons[i].pressed);
+    for (const i of entry.profile.pullBtns) st.prev['p' + i] = b(i);
+    for (const i of entry.profile.dropBtns) st.prev['d' + i] = b(i);
+  }
+}
+
 // ---------- 手柄连接界面（确认每只手柄控制的角色） ----------
 function openGamepadScreen() {
   if (GAME.state !== 'menu' && GAME.state !== 'paused') return;
@@ -596,7 +673,9 @@ function renderGpList() {
   const listEl = $('gp-list');
   const emptyEl = $('gp-empty');
   if (!listEl) return;
-  const maxPlayers = pMode === '1' ? 1 : pCount;
+  // 记录手柄导航当前高亮的分配按钮，重建后恢复（避免确认分配后焦点跳走）
+  const focusPlayer = (gpFocus && gpFocus.dataset && gpFocus.dataset.player !== undefined)
+    ? { slot: gpFocus.dataset.slot, player: gpFocus.dataset.player } : null;
   listEl.innerHTML = '';
   emptyEl.hidden = gpEntries.length > 0;
   gpEntries.forEach((e, i) => {
@@ -627,7 +706,7 @@ function renderGpList() {
     assign.appendChild(lab);
     for (let p = 0; p < 4; p++) {
       const btn = document.createElement('button');
-      btn.className = 'gp-player-btn' + (a === p ? ' active' : '') + (p >= maxPlayers ? ' dim' : '');
+      btn.className = 'gp-player-btn' + (a === p ? ' active' : '');
       btn.dataset.slot = String(e.slot);
       btn.dataset.player = String(p);
       btn.textContent = 'P' + (p + 1);
@@ -654,6 +733,11 @@ function renderGpList() {
       audio.tick();
     });
   });
+  if (focusPlayer) {
+    const again = listEl.querySelector(
+      `.gp-item[data-slot="${focusPlayer.slot}"] .gp-player-btn[data-player="${focusPlayer.player}"]`);
+    if (again) setGpFocus(again);
+  }
   updateGpLive();
 }
 
@@ -706,6 +790,130 @@ function updateGpLive() {
       liveEl.textContent = active ? msg : '按任意键 / 推动摇杆测试…';
     }
   });
+}
+
+// ---------- P1 手柄菜单导航（摇杆/十字键 选择 · 拔取键 确认 · 摇杆按下 返回） ----------
+function activeGpMenuRoot() {
+  if (gpScreenOpen) return $('screen-gamepad');
+  for (const id of ['screen-pause', 'screen-over', 'screen-start']) {
+    const el = $(id);
+    if (el && !el.classList.contains('hidden')) return el;
+  }
+  return null;
+}
+
+function gpFocusables(root) {
+  return Array.from(root.querySelectorAll('button, [href], input, select, textarea, [tabindex]'))
+    .filter(el => !el.disabled && el.tabIndex !== -1 && el.getClientRects().length > 0);
+}
+
+function setGpFocus(el) {
+  if (gpFocus === el) return;
+  if (gpFocus) gpFocus.classList.remove('gp-focus');
+  gpFocus = el || null;
+  if (gpFocus) {
+    gpFocus.classList.add('gp-focus');
+    try { gpFocus.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) { /* 忽略 */ }
+  }
+}
+
+function ensureGpFocus(root) {
+  if (gpFocus && root.contains(gpFocus) && gpFocus.getClientRects().length > 0) return;
+  const els = gpFocusables(root);
+  const preferred = ['btn-start', 'btn-resume', 'btn-gp-done', 'btn-retry']
+    .map(id => $(id)).find(el => el && els.includes(el));
+  setGpFocus(preferred || els[0] || null);
+}
+
+function moveGpFocus(root, dir) {
+  if (!gpFocus) return;
+  const els = gpFocusables(root);
+  const cur = gpFocus.getBoundingClientRect();
+  const cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const el of els) {
+    if (el === gpFocus) continue;
+    const r = el.getBoundingClientRect();
+    const ex = r.left + r.width / 2, ey = r.top + r.height / 2;
+    let primary, perp;
+    if (dir === 'left') { primary = cx - ex; perp = Math.abs(ey - cy); }
+    else if (dir === 'right') { primary = ex - cx; perp = Math.abs(ey - cy); }
+    else if (dir === 'up') { primary = cy - ey; perp = Math.abs(ex - cx); }
+    else { primary = ey - cy; perp = Math.abs(ex - cx); }
+    if (primary <= 2) continue;
+    const score = primary + perp * 1.6;
+    if (score < bestScore) { bestScore = score; best = el; }
+  }
+  if (best) setGpFocus(best);
+}
+
+function gpMenuDir(entry) {
+  const prof = entry.profile;
+  const gp = entry.gp;
+  if (prof.dpad) {
+    const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+    if (b(12)) return 'up';
+    if (b(13)) return 'down';
+    if (b(14)) return 'left';
+    if (b(15)) return 'right';
+  }
+  const axes = gp.axes || [];
+  let ax = axes[0] || 0, az = axes[1] || 0;
+  // 与 gameplay 相同的 Joy-Con 横持坐标旋转
+  if (prof.axesRot === 'L') { const t = ax; ax = az; az = -t; }
+  else if (prof.axesRot === 'R') { const t = ax; ax = -az; az = t; }
+  const dz = 0.55;
+  if (Math.abs(ax) > dz || Math.abs(az) > dz) {
+    if (Math.abs(ax) >= Math.abs(az)) return ax < 0 ? 'left' : 'right';
+    return az < 0 ? 'up' : 'down';
+  }
+  return '';
+}
+
+function activateGpFocus() {
+  if (!gpFocus || gpFocus.disabled) return;
+  gpFocus.click();
+}
+
+function onGpBackNav() {
+  if (gpScreenOpen) { closeGamepadScreen(); return; }
+  if (GAME.state === 'paused') { togglePause(); return; }
+  if (GAME.state === 'over') backToMenu();
+}
+
+function pollGpMenuNav(dt) {
+  if (GAME.state === 'playing') {
+    if (gpFocus) setGpFocus(null);
+    return;
+  }
+  const root = activeGpMenuRoot();
+  if (!root) { if (gpFocus) setGpFocus(null); return; }
+  // 优先 P1 的手柄；P1 没有分配手柄时退化到第一只连接的手柄
+  const entry = gamepadEntryFor(0) || gpEntries[0];
+  if (!entry) return;
+  ensureGpFocus(root);
+  const gp = entry.gp;
+  const prof = entry.profile;
+  const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
+  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  const confirmNow = prof.pullBtns.some(b);
+  const backNow = prof.dropBtns.some(b);
+  const confirmEdge = confirmNow && !st.confirm;
+  const backEdge = backNow && !st.back;
+  st.confirm = confirmNow;
+  st.back = backNow;
+  if (confirmEdge) { st.dir = ''; activateGpFocus(); return; }
+  if (backEdge) { st.dir = ''; onGpBackNav(); return; }
+  const dir = gpMenuDir(entry);
+  if (dir) {
+    if (dir !== st.dir) { st.dir = dir; st.timer = 0.36; moveGpFocus(root, dir); }
+    else {
+      st.timer -= dt;
+      if (st.timer <= 0) { st.timer = 0.13; moveGpFocus(root, dir); }
+    }
+  } else {
+    st.dir = '';
+  }
 }
 
 function onPress(idx = 0) {
@@ -1157,6 +1365,7 @@ function startGame() {
   moles.setMax(DIFF.maxMoles);
   moles.setPullTimeMult(DIFF.pullTimeMult);
   resetPlayers();
+  primeGpInputs();
   // 出生点：1-4 人各占一块，互不挤占
   const SPOTS = {
     1: [[0, 7]],
@@ -1261,6 +1470,7 @@ function togglePause() {
     GAME.state = 'playing';
     dom.screenPause.classList.add('hidden');
     audio.startBgm();
+    primeGpInputs();
   }
 }
 
@@ -1418,8 +1628,12 @@ refreshStyleUI();
 refreshPUI();
 
 // 按钮
-$('btn-start').addEventListener('click', startGame);
-$('btn-retry').addEventListener('click', startGame);
+$('btn-start').addEventListener('click', () => { enterFullscreen().then(refreshFullscreenUI); startGame(); });
+$('btn-retry').addEventListener('click', () => { enterFullscreen().then(refreshFullscreenUI); startGame(); });
+// 全屏切换（独立全屏，隐藏浏览器标签栏）
+for (const id of ['btn-fs-hud', 'btn-fs-menu', 'btn-fs-pause', 'btn-fs-over']) {
+  $(id).addEventListener('click', () => { audio.ensure(); audio.tick(); toggleFullscreen(); });
+}
 $('btn-menu').addEventListener('click', backToMenu);
 $('btn-resume').addEventListener('click', togglePause);
 $('btn-quit').addEventListener('click', backToMenu);
@@ -1738,8 +1952,8 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
-  // 手柄系统：刷新连接/角色分配 + 菜单键(+/−)边沿 + 连接界面实时输入
-  refreshGamepads();
+  // 手柄系统：刷新连接/角色分配 + 菜单键(+/−)边沿 + P1 菜单导航 + 连接界面实时输入
+  refreshGamepads(dt);
 
   // hit-stop：拔中瞬间冻结 60ms，增强打击感
   let effDt = dt;
@@ -1831,6 +2045,7 @@ dom.bestLine.textContent = GAME.best > 0 ? `历史最佳: ${GAME.best} 分` : ''
 dom.loading.classList.add('hidden');
 updateHud();
 setTimeHud();
+refreshFullscreenUI();
 animate();
 
 // 调试钩子（自动化测试用）
