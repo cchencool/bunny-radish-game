@@ -276,6 +276,7 @@ export function createRadish(x, z) {
     data.growMult = 0.65 + Math.random() * 0.7; // 重长也随机
     data.pullProgress = 0;
     data.group.position.set(data.x, 0, data.z); // 从掉落地/飞行位归回田里
+    data.group.visible = true; // 练习模式隐藏（off）过的萝卜要恢复显示
     bodyMat.emissiveIntensity = 0;
     plant.visible = true;
     plant.scale.setScalar(0.25);

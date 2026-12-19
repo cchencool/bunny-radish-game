@@ -2475,6 +2475,19 @@ try {
   if (miniArcs.arcs !== 2 || miniArcs.off < 10) {
     throw new Error(`小地图不应绘制隐藏萝卜（应仅 1 萝卜+1 玩家）: ${JSON.stringify(miniArcs)}`);
   }
+  // 练习模式切回经典模式：被 off 隐藏的全部萝卜应恢复显示
+  await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('classic'); G.startGame(); });
+  await sleep(220);
+  const backFromPractice = await page.evaluate(() => {
+    const G = window.__GAME__;
+    return {
+      total: G.radishes.length,
+      hidden: G.radishes.filter(r => !r.mesh.visible || r.data.state === 'off').length,
+    };
+  });
+  if (backFromPractice.hidden !== 0) {
+    throw new Error(`练习模式切回经典模式后全部萝卜应恢复显示: ${JSON.stringify(backFromPractice)}`);
+  }
   // Joy-Con 竖持：Chrome 标准单只 R，横持顶键(3)=上，竖持应旋成右
   await page.evaluate(() => {
     const G = window.__GAME__;
