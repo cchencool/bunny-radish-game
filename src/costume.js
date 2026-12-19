@@ -327,11 +327,11 @@ const CLOTHES_PARTS = [
     build() {
       const g = new THREE.Group();
       const cape = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.52, 0.95, 12, 1, true),
+        new THREE.CylinderGeometry(0.2, 0.62, 1.0, 12, 1, true),
         toonMat(0xd8342c, { side: THREE.DoubleSide })
       );
-      cape.position.set(0, 0.62, -0.34);
-      cape.rotation.x = 0.35;
+      cape.position.set(0, 0.6, -0.16);
+      cape.rotation.x = 0.28;
       cape.castShadow = true;
       addOutline(cape, 0.015);
       g.add(cape);

@@ -636,17 +636,16 @@ try {
   const slotTimerText = await page.$eval('#slot-0-0', el => el.textContent);
   if (!slotTimerText.includes('1')) throw new Error(`装备格倒计时未及时刷新: ${slotTimerText}`);
   await page.evaluate(() => { window.__GAME__.players[0].slots[0].t = 10; });
-  // 满槽：新道具留在地上不捡
-  const beforeN = await page.evaluate(() => window.__GAME__.pickups.list.length);
+  // 满槽：新道具留在地上不捡（空场补刷可能额外刷一个随机道具，只断言磁铁在地）
   await page.evaluate(() => {
     const G = window.__GAME__;
     const p = G.players[0].bunny.group.position;
     G.spawnPickup('magnet', p.x, p.z);
   });
   await sleep(300);
-  const afterN = await page.evaluate(() => window.__GAME__.pickups.list.length);
+  const magnetLeft = await page.evaluate(() => window.__GAME__.pickups.list.some(p => p.kind === 'magnet'));
   const slots2 = await page.evaluate(() => window.__GAME__.players[0].slots.map(s => s && s.key));
-  if (afterN !== beforeN + 1) throw new Error(`满槽时道具应留在地上: ${beforeN}->${afterN}`);
+  if (!magnetLeft) throw new Error(`满槽时道具应留在地上: magnetLeft=${magnetLeft}`);
   if (slots2.includes('magnet')) throw new Error('满槽不应捡入磁铁');
   // 丢弃第一格（铁锹）后磁铁可捡
   await page.keyboard.press('KeyX');
@@ -2481,6 +2480,21 @@ try {
   if (pracB.newDist < 3.0) {
     throw new Error(`练习新萝卜离筐太近会被遮挡: ${JSON.stringify(pracB)}`);
   }
+  // 练习筐体积碰撞：兔子被推进筐心后应被推出筐外，不穿模
+  const basketCol = await page.evaluate(async () => {
+    const G = window.__GAME__;
+    const bp = G.practiceBasket;
+    const p = G.players[0].bunny.group.position;
+    p.set(bp.x, 0, bp.z);
+    for (let i = 0; i < 30; i++) {
+      p.x += (bp.x - p.x) * 0.2; p.z += (bp.z - p.z) * 0.2;
+      await new Promise(r => requestAnimationFrame(r));
+    }
+    return { d: Math.hypot(p.x - bp.x, p.z - bp.z), scale: bp.crateScale };
+  });
+  if (basketCol.d < 0.8) {
+    throw new Error(`练习筐无体积碰撞（兔子穿模）: ${JSON.stringify(basketCol)}`);
+  }
   // 小地图：隐藏（off）/被扛走（carried）萝卜不应再画到雷达上——拦截 minimap ctx.arc 统计点数
   // 练习模式场上应只有 1 根萝卜 + 1 名玩家 = 2 个弧
   const miniArcs = await page.evaluate(async () => {
@@ -2539,6 +2553,19 @@ try {
   if (Math.abs(gripH.z + 1) > 0.01 || Math.abs(gripV.x - 1) > 0.01) {
     throw new Error(`竖持旋转异常: h=${JSON.stringify(gripH)} v=${JSON.stringify(gripV)}`);
   }
+  // 竖持选择应在菜单/游戏内立即生效（切回横持后方向复位）
+  const gripBack = await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.setGpGrip('h');
+    window.__jcStd.axes = [0, -1];
+    const d = G.moveDir(0);
+    window.__jcStd.axes = [0, 0];
+    return d;
+  });
+  if (Math.abs(gripBack.z + 1) > 0.01) {
+    throw new Error(`握持切回横持应立即生效: ${JSON.stringify(gripBack)}`);
+  }
+  await page.evaluate(() => window.__GAME__.setGpGrip('h'));
   // 肩键 ZL/L/ZR/R（Pro 标准索引 4-7）都能触发手动拔取
   await page.evaluate(() => {
     const G = window.__GAME__;

@@ -713,11 +713,13 @@ function gpHasInput(e) {
   const menu = e.profile.menuBtns || [8, 9];
   for (let i = 0; i < btns.length; i++) {
     if (menu.includes(i)) continue;
-    if (btns[i] && btns[i].pressed) return true;
+    const b = btns[i];
+    // 部分驱动只上报 value/touched 而 pressed 不翻转，一并视为按下
+    if (b && (b.pressed || b.value > 0.5 || b.touched)) return true;
   }
-  // 摇杆任意轴推动即视为输入（不限左/右摇杆与方向），阈值放宽便于连接界面确认
+  // 摇杆任意轴推动即视为输入（不限左/右摇杆与方向）；阈值放宽到 0.25 兼容轻推
   const axes = gp.axes || [];
-  for (let i = 0; i < axes.length; i++) if (Math.abs(axes[i] || 0) > 0.5) return true;
+  for (let i = 0; i < axes.length; i++) if (Math.abs(axes[i] || 0) > 0.25) return true;
   return false;
 }
 
@@ -1946,6 +1948,17 @@ function resolveCollisions(p) {
     p.x = BASKET_POS.x + (bx / bd) * br;
     p.z = BASKET_POS.z + (bz / bd) * br;
   }
+  // 练习筐（含随数量放大）：按矩形推出，避免穿模
+  if (practiceBasket) {
+    const bs = practiceBasket.crateScale;
+    const hw = 1.2 * bs + 0.42, hh = 0.95 * bs + 0.42; // 筐半宽/半深 + 兔子半径
+    const dx = p.x - practiceBasket.x, dz = p.z - practiceBasket.z;
+    if (Math.abs(dx) < hw && Math.abs(dz) < hh) {
+      const px = hw - Math.abs(dx), pz = hh - Math.abs(dz);
+      if (px < pz) p.x = practiceBasket.x + (dx < 0 ? -hw : hw);
+      else p.z = practiceBasket.z + (dz < 0 ? -hh : hh);
+    }
+  }
 }
 
 // ================= 飘字 =================
@@ -2533,6 +2546,8 @@ refreshPUI();
 let outfitOpen = false;
 let outfitPlayer = 0;
 let outfitCat = 'head';
+let outfitAngle = 0.55; // 试衣相机绕兔子的水平角（拖动可 360° 观看）
+let outfitDrag = null;
 function applyOutfitToPlayer(i) {
   applyCostume(bunnyPool[i], outfits[i]);
 }
@@ -2636,17 +2651,34 @@ function refreshOutfitUI() {
 function openOutfitScreen() {
   outfitOpen = true;
   outfitPlayer = 0; // 每次打开默认回到 P1，避免上次选择残留
+  outfitAngle = 0.55;
   dom.screenStart.classList.add('hidden');
   $('screen-outfit').classList.remove('hidden');
-  document.body.classList.add('style-preview');
+  document.body.classList.add('outfit-view');
   refreshOutfitUI();
 }
 function closeOutfitScreen() {
   outfitOpen = false;
+  outfitDrag = null;
   $('screen-outfit').classList.add('hidden');
-  document.body.classList.remove('style-preview');
+  document.body.classList.remove('outfit-view');
   if (GAME.state === 'menu') dom.screenStart.classList.remove('hidden');
 }
+// 拖动画面空白处（卡片以外）360° 旋转试衣兔子
+const outfitScreenEl = $('screen-outfit');
+outfitScreenEl.addEventListener('pointerdown', e => {
+  if (!outfitOpen) return;
+  if (e.target.closest('.outfit-card')) return;
+  outfitDrag = { id: e.pointerId, x: e.clientX, angle: outfitAngle };
+  outfitScreenEl.setPointerCapture(e.pointerId);
+});
+outfitScreenEl.addEventListener('pointermove', e => {
+  if (!outfitDrag || e.pointerId !== outfitDrag.id) return;
+  outfitAngle = outfitDrag.angle - (e.clientX - outfitDrag.x) * 0.011;
+});
+const endOutfitDrag = e => { if (outfitDrag && e.pointerId === outfitDrag.id) outfitDrag = null; };
+outfitScreenEl.addEventListener('pointerup', endOutfitDrag);
+outfitScreenEl.addEventListener('pointercancel', endOutfitDrag);
 $('btn-outfit-menu').addEventListener('click', () => { audio.ensure(); audio.tick(); openOutfitScreen(); });
 $('btn-outfit-close').addEventListener('click', () => { audio.ensure(); audio.tick(); closeOutfitScreen(); });
 
@@ -3113,11 +3145,12 @@ function animate() {
   const bp = (previewBunny || bunny).group.position;
   if (GAME.state === 'menu') {
     if (outfitOpen) {
-      // 配装试衣：相机聚焦当前选中玩家的兔子，视线压低把兔子放到画面上半（卡片置底）
+      // 配装试衣：相机绕兔子水平环绕（拖动可 360°），兔子位于画面上半、卡片置底不遮挡
       const bp = bunnyPool[outfitPlayer].group.position;
-      camTarget.set(bp.x + 1.9, 2.6, bp.z + 3.3);
-      camera.position.lerp(camTarget, 0.08);
-      camLook.lerp(new THREE.Vector3(bp.x, 0.45, bp.z), 0.1);
+      const R = 4.6;
+      camTarget.set(bp.x + Math.sin(outfitAngle) * R, 1.9, bp.z + Math.cos(outfitAngle) * R);
+      camera.position.lerp(camTarget, 0.12);
+      camLook.lerp(new THREE.Vector3(bp.x, 0.85, bp.z), 0.14);
       camera.lookAt(camLook);
     } else if (stylePreviewT > 0) {
       // 换形象预览：相机推近兔子，2 秒后回到环绕
