@@ -155,8 +155,9 @@ body {
 /* ---------- 开始卡片双栏（宽屏） ---------- */
 .cols { display: grid; grid-template-columns: 1fr; }
 @media (min-width: 900px) {
-  #screen-start .card { width: min(880px, 94vw); }
-  .cols { grid-template-columns: 1.1fr 1fr; gap: 16px; align-items: start; }
+  /* 宽屏三栏：玩法/模式/难度分列，主菜单一屏放下 */
+  #screen-start .card { width: min(1180px, 96vw); }
+  .cols { grid-template-columns: 1.05fr 1fr 1fr; gap: 16px; align-items: start; }
   .col-left .rules { margin-bottom: 0; }
 }
 
@@ -483,7 +484,9 @@ body.fs-unsupported .fs-btn, body.fs-unsupported .fs-btn-text { display: none !i
 
 /* ---------- 配装界面：卡片置底，画面上方留给兔子试衣预览 ---------- */
 #screen-outfit { z-index: 23; align-items: flex-end; padding-bottom: 10px; }
-.outfit-card { width: min(660px, 94vw); max-height: 56vh; text-align: left; transform: rotate(0deg); }
+.outfit-card { width: min(720px, 94vw); max-height: 84vh; text-align: left; transform: rotate(0deg); }
+.outfit-tint { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.outfit-tint .tint-btn { width: 30px; height: 30px; }
 .outfit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .outfit-head h1 { margin: 0; font-size: 24px; }
 .outfit-head .btn-ghost { width: auto; margin: 0; padding: 6px 16px; font-size: 14px; }

@@ -598,10 +598,18 @@ try {
   await sleep(120);
   await page.click('.p-btn[data-p="coop"]');
   await sleep(120);
-  await page.click('#tint-row2 .tint-btn[data-tint="2"]');
+  // 配色已并入配装页：打开配装、切到 P2、选奶茶色
+  await page.click('#btn-outfit-menu');
+  await sleep(150);
+  await page.click('#outfit-players .outfit-ptab:nth-child(2)');
+  await sleep(100);
+  await page.click('#outfit-tint .tint-btn[data-tint="2"]');
+  await sleep(100);
   const tint = await page.evaluate(() => window.__GAME__.players[1].tint);
   if (tint !== 0xe8c9a0) throw new Error(`P2 配色未生效: ${tint}`);
-  console.log('   ✓ 2P：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配色区分');
+  await page.click('#btn-outfit-close');
+  await sleep(100);
+  console.log('   ✓ 2P：协作双兔 / P2 独立移动拔取 / 对战双分 HUD / 配装页配色区分');
 
   // ⑬ 装备格：空槽拾取 / 满槽拒捡 / 丢弃后再捡 / 磁铁吸附
   await page.click('#btn-start');
@@ -723,20 +731,17 @@ try {
   await sleep(120);
   const soloUI = await page.evaluate(() => ({
     countHidden: document.getElementById('count-box').hidden,
-    p4Hidden: document.getElementById('psetup4').hidden,
-    tintHidden: document.getElementById('tint-row1').hidden,
   }));
-  if (!soloUI.countHidden || !soloUI.p4Hidden || !soloUI.tintHidden) {
-    throw new Error(`单人模式 UI 显隐错误: ${JSON.stringify(soloUI)}`);
+  if (!soloUI.countHidden) {
+    throw new Error(`单人模式应隐藏人数区: ${JSON.stringify(soloUI)}`);
   }
   // 4 人协作
   await page.click('.p-btn[data-p="coop"]');
   await sleep(120);
   await page.click('.count-btn[data-count="4"]');
   await sleep(150);
-  const setupVisible = await page.evaluate(() =>
-    !document.getElementById('psetup4').hidden && !document.getElementById('count-box').hidden);
-  if (!setupVisible) throw new Error('4 人模式应显示人数区与 P4 形象行');
+  const setupVisible = await page.evaluate(() => !document.getElementById('count-box').hidden);
+  if (!setupVisible) throw new Error('4 人模式应显示人数区');
   await page.click('#btn-start');
   await sleep(300);
   const n4 = await page.evaluate(() => window.__GAME__.players.length);
@@ -1406,9 +1411,8 @@ try {
   const gp19Applied = await page.evaluate(() => ({
     mode: document.querySelector('.p-btn.active')?.dataset.p || '',
     count3: document.querySelector('.count-btn[data-count="3"]')?.classList.contains('active') || false,
-    psetup3: !document.getElementById('psetup3').hidden,
   }));
-  if (gp19Applied.mode !== 'coop' || !gp19Applied.count3 || !gp19Applied.psetup3) {
+  if (gp19Applied.mode !== 'coop' || !gp19Applied.count3) {
     throw new Error(`确认 3 手柄后应自动切换到 3 人协作: ${JSON.stringify(gp19Applied)}`);
   }
   await page.click('#btn-start');

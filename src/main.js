@@ -421,7 +421,12 @@ window.addEventListener('keydown', e => {
   if (e.code === 'ShiftRight' || e.code === 'Numpad0') discardFor(players.length > 1 ? 1 : 0);
   if (e.code === 'KeyV' && players.length > 2) discardFor(2);
   if (e.code === 'Semicolon' && players.length > 3) discardFor(3);
-  if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+  if (e.code === 'KeyP' || e.code === 'Escape') {
+    // 连接界面 / 配装页优先响应返回关闭，其余情况才切换暂停
+    if (gpScreenOpen) { closeGamepadScreen(); return; }
+    if (outfitOpen) { closeOutfitScreen(); return; }
+    togglePause();
+  }
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 // 失焦/切后台时清空按键，避免"按键卡住"
@@ -710,10 +715,10 @@ function gpHasInput(e) {
     if (menu.includes(i)) continue;
     if (btns[i] && btns[i].pressed) return true;
   }
-  let { ax, az } = gpReadAxes(gp, e.profile);
-  if (e.profile.axesRot === 'L') { const t = ax; ax = az; az = -t; }
-  else if (e.profile.axesRot === 'R') { const t = ax; ax = -az; az = t; }
-  return Math.hypot(ax, az) > 0.65;
+  // 摇杆任意轴推动即视为输入（不限左/右摇杆与方向），阈值放宽便于连接界面确认
+  const axes = gp.axes || [];
+  for (let i = 0; i < axes.length; i++) if (Math.abs(axes[i] || 0) > 0.5) return true;
+  return false;
 }
 
 // 卡片底部调试信息：index / id / mapping / 按键轴数量（便于排查非标准映射与合并款）
@@ -2433,54 +2438,37 @@ document.querySelectorAll('.grip-btn').forEach(btn => {
 refreshGripUI();
 
 // 小兔形象选择（P1-P4 各自独立）
-const STYLE_DESCS = {
-  classic: '最初的小白兔，圆润朴素',
-  chibi: '大头大眼小身子，软萌担当',
-  overall: '蓝色背带裤+小黄扣，下地干活版',
-  ribbon: '耳朵上别只红蝴蝶结，乖',
-  scarf: '红围巾小冒险家，风雪无阻',
-};
-let lastStyleKey = bunnyStyles[0]; // 说明栏跟随最后一次点击的形象
+let lastStyleKey = bunnyStyles[0]; // 跟随最后一次点击的形象
 let previewBunny = null; // 换形象时相机推近预览的兔子
-function refreshStyleUI() {
-  for (let i = 0; i < 4; i++) {
-    document.querySelectorAll(`#style-row${i + 1} .style-btn`)
-      .forEach(b => b.classList.toggle('active', b.dataset.style === bunnyStyles[i]));
-    document.querySelectorAll(`#tint-row${i + 1} .tint-btn`)
-      .forEach(b => b.classList.toggle('active', +b.dataset.tint === tintIdx[i]));
-  }
-  $('style-desc').textContent = STYLE_DESCS[lastStyleKey] || '';
+// 配装页「形象」选项（保留蝴蝶结）；与主菜单形象&配色去重后统一在此配置
+const STYLE_BTNS = [
+  { id: 'classic', icon: '🐰', name: '经典' },
+  { id: 'chibi', icon: '🍡', name: 'Q版' },
+  { id: 'overall', icon: '🩳', name: '背带裤' },
+  { id: 'ribbon', icon: '🎀', name: '蝴蝶结' },
+  { id: 'scarf', icon: '🧣', name: '围巾' },
+];
+const TINT_NAMES = ['白', '粉', '奶茶', '灰蓝'];
+function setOutfitStyle(i, styleId) {
+  bunnyStyles[i] = styleId;
+  localStorage.setItem('bunnyRadishStyle' + (i + 1), styleId);
+  bunnyPool[i].setStyle(styleId);
+  applyCostume(bunnyPool[i], outfits[i]); // setStyle 重建 rig 后重新挂配装
+  for (const pl of players) if (pl.idx === i) pl.style = styleId;
+  lastStyleKey = styleId;
+  previewBunny = bunnyPool[i];
+  stylePreviewT = 2.2; // 推近看清新形象
+  refreshOutfitUI();
+  audio.ensure();
+  audio.tick();
 }
-for (let i = 0; i < 4; i++) {
-  document.querySelectorAll(`#style-row${i + 1} .style-btn`).forEach(btn => {
-    btn.addEventListener('click', () => {
-      bunnyStyles[i] = btn.dataset.style;
-      localStorage.setItem('bunnyRadishStyle' + (i + 1), bunnyStyles[i]);
-      bunnyPool[i].setStyle(bunnyStyles[i]);
-      applyCostume(bunnyPool[i], outfits[i]); // setStyle 重建 rig 后重新挂配装
-      for (const pl of players) if (pl.idx === i) pl.style = bunnyStyles[i];
-      lastStyleKey = btn.dataset.style;
-      refreshStyleUI();
-      previewBunny = bunnyPool[i];
-      stylePreviewT = 2.2; // 推近看清新形象
-      document.body.classList.add('style-preview'); // 卡片左移让出画面
-      clearTimeout(stylePreviewTO);
-      stylePreviewTO = setTimeout(() => document.body.classList.remove('style-preview'), 2300);
-      audio.ensure();
-      audio.tick();
-    });
-  });
-  // 配色区分：菜单里点色点即时预览（多人 HUD 色点同色）
-  document.querySelectorAll(`#tint-row${i + 1} .tint-btn`).forEach(btn => {
-    btn.addEventListener('click', () => {
-      tintIdx[i] = +btn.dataset.tint;
-      bunnyPool[i].setTint(TINT_COLORS[tintIdx[i]]);
-      for (const pl of players) if (pl.idx === i) pl.tint = TINT_COLORS[tintIdx[i]];
-      refreshStyleUI();
-      audio.ensure();
-      audio.tick();
-    });
-  });
+function setOutfitTint(i, ti) {
+  tintIdx[i] = ti;
+  bunnyPool[i].setTint(TINT_COLORS[ti]);
+  for (const pl of players) if (pl.idx === i) pl.tint = TINT_COLORS[ti];
+  refreshOutfitUI();
+  audio.ensure();
+  audio.tick();
 }
 // 玩家人数（2-4，coop/vs 下生效）
 function refreshCountUI() {
@@ -2509,10 +2497,6 @@ function refreshPUI() {
   $('p-desc').textContent = pDescText();
   const multi = pMode !== '1';
   $('count-box').hidden = !multi;
-  // P2-P4 形象行按人数显隐；单人只显示 P1 行
-  for (let i = 1; i < 4; i++) $(`psetup${i + 1}`).hidden = !multi || pCount < i + 1;
-  // 配色点只在多人有意义
-  document.querySelectorAll('.tint-mini').forEach(el => { el.hidden = !multi; });
   refreshCountUI();
 }
 document.querySelectorAll('.p-btn').forEach(btn => {
@@ -2526,7 +2510,6 @@ document.querySelectorAll('.p-btn').forEach(btn => {
     audio.tick();
   });
 });
-refreshStyleUI();
 refreshPUI();
 
 // ---------- 配装界面 ----------
@@ -2565,6 +2548,28 @@ function refreshOutfitUI() {
       pRow.appendChild(b);
     }
   }
+  // 形象（保留蝴蝶结）与配色：与主菜单形象&配色去重后统一在此配置
+  const styleRow = $('outfit-style');
+  styleRow.innerHTML = '';
+  for (const s of STYLE_BTNS) {
+    const b = document.createElement('button');
+    b.className = 'outfit-item' + (bunnyStyles[outfitPlayer] === s.id ? ' active' : '');
+    b.dataset.style = s.id;
+    b.innerHTML = `<span class="oi">${s.icon}</span><span>${s.name}</span>`;
+    b.addEventListener('click', () => setOutfitStyle(outfitPlayer, s.id));
+    styleRow.appendChild(b);
+  }
+  const tintRow = $('outfit-tint');
+  tintRow.innerHTML = '';
+  TINT_COLORS.forEach((c, ti) => {
+    const b = document.createElement('button');
+    b.className = 'tint-btn' + (tintIdx[outfitPlayer] === ti ? ' active' : '');
+    b.dataset.tint = String(ti);
+    b.style.background = '#' + c.toString(16).padStart(6, '0');
+    b.title = TINT_NAMES[ti];
+    b.addEventListener('click', () => setOutfitTint(outfitPlayer, ti));
+    tintRow.appendChild(b);
+  });
   // 预设套装
   const presetRow = $('outfit-presets');
   presetRow.innerHTML = '';
@@ -2613,6 +2618,7 @@ function refreshOutfitUI() {
 }
 function openOutfitScreen() {
   outfitOpen = true;
+  outfitPlayer = 0; // 每次打开默认回到 P1，避免上次选择残留
   dom.screenStart.classList.add('hidden');
   $('screen-outfit').classList.remove('hidden');
   document.body.classList.add('style-preview');
@@ -2666,6 +2672,10 @@ $('btn-gp-reset').addEventListener('click', () => {
   resetGpAssign();
   audio.ensure();
   audio.tick();
+});
+// 连接界面退出：任一步骤都可关闭返回上级（主菜单/暂停），无需全部确认
+document.querySelectorAll('.gp-close-btn').forEach(b => {
+  b.addEventListener('click', () => { audio.ensure(); audio.tick(); closeGamepadScreen(); });
 });
 // 连接/断开时立即刷新并延时补扫（部分浏览器如 WebKit 的 HID 手柄连接事件有约 500ms 延迟，
 // 或 event 早于 getGamepads 更新，多次补扫确保 Joy-Con + Pro 同时连接时能及时发现新柄）
@@ -3184,7 +3194,7 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
     applyCostume(bunnyPool[0], outfits[0]); // setStyle 重建 rig 后重新挂配装
     if (players[0]) players[0].style = k;
     lastStyleKey = k;
-    refreshStyleUI();
+    if (outfitOpen) refreshOutfitUI();
   },
   getBunnyStyle: () => bunnyStyles[0],
   spawnPickup: (k, x, z) => pickups.spawn(k, x, z),

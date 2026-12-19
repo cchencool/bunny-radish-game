@@ -316,7 +316,7 @@ bunny-radish-game/
 | 道具效果 | L699-749 | `handlePickup` |
 | HUD | L751-818 | `updateHud`/`updateSlotHud`/`discardFor`/`setTimeHud` |
 | 流程控制 | L820-943 | `startGame`/`gameOver`/`togglePause`/`backToMenu` |
-| 菜单接线 | L1277-1448 | 难度/拔取方式/形象/配色/玩家模式/人数按钮、手柄连接入口、暂停/结算流程 |
+| 菜单接线 | L1277-1448 | 难度/拔取方式/玩家模式/人数按钮、手柄连接入口、暂停/结算流程；宽屏三栏布局。形象&配色已移入配装页（`#outfit-style`/`#outfit-tint`） |
 | 触屏 | L1077-1129 | 虚拟摇杆 pointer 事件、「拔!」按钮 |
 | 主循环 | L1131-1438 | `updatePlaying`/`animate`/相机 |
 | 启动与钩子 | L1440-1467 | 初始化 + `window.__GAME__` 导出 |
