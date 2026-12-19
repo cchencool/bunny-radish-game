@@ -22,13 +22,17 @@ export function createMinimap(canvas) {
       ctx.fillRect(px(b.x) - 2, pz(b.z) - 2, 4, 4);
     }
 
-    // 萝卜彩点（按作物体色）
+    // 萝卜彩点（按作物体色）；隐藏（off）/被扛走（carried）/不可见的萝卜不画
     for (const r of radishes) {
       const s = r.data.state;
-      if (s === 'pulled' || s === 'stolen' || s === 'stolen-gone') continue;
+      if (s === 'pulled' || s === 'stolen' || s === 'stolen-gone' || s === 'off' || s === 'carried') continue;
+      if (!r.mesh.visible) continue;
+      // 掉在地上的赃萝卜以实际掉落位置为准
+      const rx = s === 'dropped' ? r.data.group.position.x : r.data.x;
+      const rz = s === 'dropped' ? r.data.group.position.z : r.data.z;
       ctx.fillStyle = '#' + r.data.type.body.toString(16).padStart(6, '0');
       ctx.beginPath();
-      ctx.arc(px(r.data.x), pz(r.data.z), s === 'ripe' ? 3 : 2, 0, Math.PI * 2);
+      ctx.arc(px(rx), pz(rz), s === 'ripe' ? 3 : 2, 0, Math.PI * 2);
       ctx.fill();
     }
 

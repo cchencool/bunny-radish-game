@@ -2439,15 +2439,41 @@ try {
     const carryHeld = !!G.players[0].carry;
     const bp = G.practiceBasket;
     G.players[0].bunny.group.position.set(bp.x + 0.5, 0, bp.z);
-    await new Promise(r => setTimeout(r, 250));
+    await new Promise(r => setTimeout(r, 320));
+    const newRad = G.radishes.find(r => r.data.state === 'ripe' && r.mesh.visible);
     return {
       carried, carryHeld, bobY, carryAfter: !!G.players[0].carry, count: G.GAME.radishCount,
-      pile: G.practiceBasket.count, newRipe: G.radishes.some(r => r.data.state === 'ripe' && r.mesh.visible),
+      pile: G.practiceBasket.count, pileScale: G.practiceBasket.pileScale,
+      basketScale: G.practiceBasket.crateScale,
+      newRipe: !!newRad,
+      newDist: newRad ? Math.hypot(newRad.data.x - bp.x, newRad.data.z - bp.z) : 0,
     };
   });
   if (!pracB.carried || !pracB.carryHeld || Math.abs(pracB.bobY - 2.05) > 0.1
     || pracB.carryAfter || pracB.count !== 1 || pracB.pile !== 1 || !pracB.newRipe) {
     throw new Error(`练习搬回放框流程异常: ${JSON.stringify(pracB)}`);
+  }
+  // 练习筐里的萝卜要跟着弹入/堆积放大；新种萝卜不能被筐遮住（远离筐中心）
+  if (pracB.pileScale < 0.5 || pracB.basketScale <= 0.72) {
+    throw new Error(`练习筐萝卜未增长堆积: ${JSON.stringify(pracB)}`);
+  }
+  if (pracB.newDist < 3.0) {
+    throw new Error(`练习新萝卜离筐太近会被遮挡: ${JSON.stringify(pracB)}`);
+  }
+  // 小地图：隐藏（off）/被扛走（carried）萝卜不应再画到雷达上——拦截 minimap ctx.arc 统计点数
+  // 练习模式场上应只有 1 根萝卜 + 1 名玩家 = 2 个弧
+  const miniArcs = await page.evaluate(async () => {
+    const G = window.__GAME__;
+    const ctx = document.getElementById('minimap').getContext('2d');
+    const orig = ctx.arc.bind(ctx);
+    let n = 0;
+    ctx.arc = (...a) => { n++; return orig(...a); };
+    await new Promise(r => requestAnimationFrame(r));
+    ctx.arc = orig;
+    return { arcs: n, off: G.radishes.filter(r => !r.mesh.visible || r.data.state === 'off').length };
+  });
+  if (miniArcs.arcs !== 2 || miniArcs.off < 10) {
+    throw new Error(`小地图不应绘制隐藏萝卜（应仅 1 萝卜+1 玩家）: ${JSON.stringify(miniArcs)}`);
   }
   // Joy-Con 竖持：Chrome 标准单只 R，横持顶键(3)=上，竖持应旋成右
   await page.evaluate(() => {

@@ -1866,10 +1866,26 @@ function practiceCarryStart(pl, rad) {
   audio.pop();
 }
 
-// 练习模式：随机位置重新种一根即熟萝卜
+// 练习模式：随机位置重新种一根即熟萝卜（避开练习筐，防止被筐子遮住/重叠而无法拔出）
 function respawnPracticeRadish(rad) {
-  rad.data.x = -11 + Math.random() * 22;
-  rad.data.z = -7.5 + Math.random() * 15;
+  const bp = practiceBasket;
+  const SAFE_R = 3.2; // 离筐中心的安全半径（筐宽约 1.7 + 萝卜半径余量）
+  let x = 0, z = 0, ok = false;
+  for (let i = 0; i < 48; i++) {
+    x = -11 + Math.random() * 22;
+    z = -7.5 + Math.random() * 15;
+    if (!bp || Math.hypot(x - bp.x, z - bp.z) >= SAFE_R) { ok = true; break; }
+  }
+  if (!ok) {
+    // 极端情况兜底：取四角里离筐最远的一点
+    const corners = [[-11, -7.5], [11, -7.5], [-11, 7.5], [11, 7.5]];
+    const far = bp
+      ? corners.reduce((a, b) => (Math.hypot(a[0] - bp.x, a[1] - bp.z) >= Math.hypot(b[0] - bp.x, b[1] - bp.z) ? a : b))
+      : corners[0];
+    [x, z] = far;
+  }
+  rad.data.x = x;
+  rad.data.z = z;
   rad.reset();
   rad.data.growth = 1;
   rad.data.state = 'ripe';
@@ -2988,6 +3004,7 @@ function updatePlaying(dt) {
 
   // --- 拔起飞行动画 ---
   harvest.update(dt); // 收获筐：萝卜 pop-in 弹性 + 整筐放大回落
+  if (practiceBasket) practiceBasket.update(dt); // 练习小筐同样做萝卜 pop-in 与整筐放大回落
   for (let i = flyAnimations.length - 1; i >= 0; i--) {
     const f = flyAnimations[i];
     f.t += dt;

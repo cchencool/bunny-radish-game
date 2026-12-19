@@ -205,5 +205,5 @@ export function createHarvest(scene, opts = {}) {
 
   drawSign();
   updateScale();
-  return { add, reset, update, destroy, setVisible, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, x: bx, z: bz };
+  return { add, reset, update, destroy, setVisible, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, get pileScale() { return pile.children.length ? pile.children[pile.children.length - 1].scale.x : 0; }, x: bx, z: bz };
 }
