@@ -316,6 +316,38 @@ body {
 }
 .gp-tool-btn:hover { transform: translateY(-2px); background: var(--paper2); }
 .gp-tool-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(43,35,32,.45); }
+.btn-big:disabled { opacity: .45; filter: grayscale(.55); cursor: not-allowed; box-shadow: 0 3px 0 rgba(43,35,32,.35); }
+/* Switch 风格两步流程：步骤指示 + 步骤 1 确认卡片 + 步骤 2 角色预览 */
+.gp-steps { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 6px 0 4px; flex-wrap: wrap; }
+.gp-step-dot {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; font-size: 12px; font-weight: 900;
+  color: #a58363; background: #fff; border: 2px solid rgba(43,35,32,.25); border-radius: 999px;
+}
+.gp-step-dot.active {
+  color: #fff; background: var(--carrot-deep); border-color: var(--ink);
+  box-shadow: 0 2px 0 rgba(43,35,32,.35);
+}
+.gp-step-dot.done { color: #fff; background: var(--leaf); border-color: var(--ink); }
+.gp-step-arrow { color: #c2a98f; font-weight: 900; }
+.gp-step { display: flex; flex-direction: column; }
+.gp-confirm { cursor: pointer; }
+.gp-confirm:hover { background: #fffaf0; }
+.gp-confirm .gp-head { margin-bottom: 4px; }
+.gp-confirm-state { margin-left: auto; font-size: 12px; font-weight: 900; color: #b08d68; white-space: nowrap; }
+.gp-confirm.confirmed {
+  background: #f2fff0; border-color: #2f9e44;
+  box-shadow: 4px 4px 0 rgba(47,158,68,.25);
+}
+.gp-confirm.confirmed .gp-num { background: #2f9e44; }
+.gp-confirm.confirmed .gp-confirm-state,
+.gp-confirm.confirmed .gp-live { color: #2f9e44; }
+.gp-confirm:not(.confirmed) .gp-confirm-state { animation: gpBlink 1.4s ease-in-out infinite; }
+@keyframes gpBlink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.gp-plan {
+  margin: 8px 0 0; padding: 8px 10px; font-size: 12px; font-weight: 800; color: #6b4a35;
+  background: #fffaf0; border: 2px dashed rgba(43,35,32,.25); border-radius: 10px;
+  line-height: 1.5; text-align: left;
+}
 
 /* ---------- 全屏（独立全屏按钮与提示） ---------- */
 .fs-btn-text {

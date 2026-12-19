@@ -231,20 +231,40 @@
       </div>
     </div>
 
-    <!-- 手柄连接界面 -->
+    <!-- 手柄连接界面（Switch 风格两步：① 确认每只已连接的手柄 → ② 分配 P1-P4 角色） -->
     <div id="screen-gamepad" class="screen hidden">
       <div class="card gp-card">
         <div class="title-bunny gp-title">🎮</div>
         <h1>手柄连接</h1>
-        <p class="subtitle">确认每个手柄控制的角色 · Joy-Con 单只横持</p>
-        <div id="gp-list" class="gp-list"></div>
-        <div id="gp-empty" class="gp-empty">未检测到手柄<br>请先通过蓝牙 / USB 连接 Joy-Con 或 Switch Pro 手柄，再点「重新检测」</div>
-        <p class="tip">按手柄任意键可高亮对应卡片；游戏内按 <b>+</b> / <b>-</b> 可暂停 / 唤出菜单；P1 手柄可用 摇杆/十字键 选择、拔取键 确认、摇杆按下 返回</p>
-        <div class="gp-tools">
-          <button id="btn-gp-refresh" class="gp-tool-btn">🔄 重新检测</button>
-          <button id="btn-gp-reset" class="gp-tool-btn">↩ 重置分配</button>
+        <div class="gp-steps">
+          <span class="gp-step-dot" id="gp-step-dot1">① 确认手柄</span>
+          <span class="gp-step-arrow">›</span>
+          <span class="gp-step-dot" id="gp-step-dot2">② 分配角色</span>
         </div>
-        <button id="btn-gp-done" class="btn-big">完成 ✅</button>
+        <p class="subtitle" id="gp-step-tip">步骤 1 / 2 · 按每只手柄任意键，确认它已连接</p>
+
+        <!-- 步骤 1：确认已连接的手柄（按任意键点亮对应卡片） -->
+        <div id="gp-step1" class="gp-step">
+          <div id="gp-confirm-list" class="gp-list"></div>
+          <div id="gp-empty" class="gp-empty">未检测到手柄<br>请先通过蓝牙 / USB 连接 Joy-Con 或 Switch Pro 手柄，再点「重新检测」<br>（部分浏览器需先按一下手柄按键唤醒）</div>
+          <p class="tip">按手柄任意键 / 推动摇杆，确认对应的手柄卡片；Joy-Con 请单只横持使用</p>
+          <div class="gp-tools">
+            <button id="btn-gp-refresh" class="gp-tool-btn">🔄 重新检测</button>
+          </div>
+          <button id="btn-gp-next" class="btn-big" disabled>下一步：分配角色 →</button>
+        </div>
+
+        <!-- 步骤 2：确认每只手柄分别是 P 几角色 -->
+        <div id="gp-step2" class="gp-step" hidden>
+          <div id="gp-list" class="gp-list"></div>
+          <p class="tip">P1 手柄：摇杆/十字键选择 · 拔取键确认 · 摇杆按下返回上一步 · <b>+ / -</b> 返回；左右 Joy-Con 各自独立，可分别设为 P1/P2/P3/P4</p>
+          <p id="gp-plan" class="gp-plan"></p>
+          <div class="gp-tools">
+            <button id="btn-gp-back" class="gp-tool-btn">← 上一步</button>
+            <button id="btn-gp-reset" class="gp-tool-btn">↩ 重置分配</button>
+          </div>
+          <button id="btn-gp-done" class="btn-big">完成 ✅</button>
+        </div>
       </div>
     </div>
 

@@ -862,18 +862,59 @@ try {
   if (!gp17Sum.includes('Joy-Con (L)') || !gp17Sum.includes('P1')) {
     throw new Error(`主菜单手柄摘要未更新: ${gp17Sum}`);
   }
-  // 打开手柄连接界面：显示名称/横持标记/当前角色
+  // 打开手柄连接界面：步骤 1 先确认每只已连接的手柄
   await page.click('#btn-gp-menu');
   await sleep(160);
-  const gp17UI = await page.evaluate(() => ({
+  const gp17Step1 = await page.evaluate(() => ({
     visible: !document.getElementById('screen-gamepad').classList.contains('hidden'),
+    step: window.__GAME__.gpDebug.state().step,
+    step1Shown: !document.getElementById('gp-step1').hidden,
+    step2Shown: !document.getElementById('gp-step2').hidden,
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    label0: document.querySelector('#gp-confirm-list .gp-item[data-slot="0"] .gp-name')?.textContent || '',
+    badge0: document.querySelector('#gp-confirm-list .gp-item[data-slot="0"] .gp-type-badge')?.textContent || '',
+    nextDisabled: document.getElementById('btn-gp-next').disabled,
+  }));
+  if (!gp17Step1.visible || gp17Step1.step !== 1 || !gp17Step1.step1Shown || gp17Step1.step2Shown || gp17Step1.items !== 2) {
+    throw new Error(`手柄连接界面步骤 1 异常: ${JSON.stringify(gp17Step1)}`);
+  }
+  if (gp17Step1.label0 !== 'Joy-Con (L)' || !gp17Step1.badge0.includes('横持') || !gp17Step1.nextDisabled) {
+    throw new Error(`步骤 1 类型展示/按钮状态异常: ${JSON.stringify(gp17Step1)}`);
+  }
+  // 按每只手柄任意键确认：左 Joy-Con 肩键 4、右 Joy-Con 面板键 0
+  await page.evaluate(() => { window.__jcL.buttons[4].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcL.buttons[4].pressed = false; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcR.buttons[0].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcR.buttons[0].pressed = false; });
+  await sleep(130);
+  const gp17Confirmed = await page.evaluate(() => ({
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    confirmed: document.querySelectorAll('#gp-confirm-list .gp-item.confirmed').length,
+    nextDisabled: document.getElementById('btn-gp-next').disabled,
+    tip: document.getElementById('gp-step-tip').textContent,
+  }));
+  if (gp17Confirmed.items !== 2 || gp17Confirmed.confirmed !== 2 || gp17Confirmed.nextDisabled
+    || !gp17Confirmed.tip.includes('2 / 2')) {
+    throw new Error(`步骤 1 按任意键确认手柄失败: ${JSON.stringify(gp17Confirmed)}`);
+  }
+  await page.click('#btn-gp-next');
+  await sleep(150);
+  // 步骤 2：显示名称/横持标记/当前角色
+  const gp17UI = await page.evaluate(() => ({
+    step: window.__GAME__.gpDebug.state().step,
+    step2Shown: !document.getElementById('gp-step2').hidden,
     items: document.querySelectorAll('#gp-list .gp-item').length,
     label0: document.querySelector('#gp-list .gp-item[data-slot="0"] .gp-name')?.textContent || '',
     badge0: document.querySelector('#gp-list .gp-item[data-slot="0"] .gp-type-badge')?.textContent || '',
     activeP1: !!document.querySelector('#gp-list .gp-item[data-slot="0"] .gp-player-btn[data-player="0"].active'),
     activeP2: !!document.querySelector('#gp-list .gp-item[data-slot="1"] .gp-player-btn[data-player="1"].active'),
   }));
-  if (!gp17UI.visible || gp17UI.items !== 2) throw new Error(`手柄连接界面异常: ${JSON.stringify(gp17UI)}`);
+  if (gp17UI.step !== 2 || !gp17UI.step2Shown || gp17UI.items !== 2) {
+    throw new Error(`手柄连接界面步骤 2 异常: ${JSON.stringify(gp17UI)}`);
+  }
   if (gp17UI.label0 !== 'Joy-Con (L)' || !gp17UI.badge0.includes('横持')) {
     throw new Error(`手柄连接界面类型展示异常: ${JSON.stringify(gp17UI)}`);
   }
@@ -1052,6 +1093,17 @@ try {
   await sleep(100);
   await page.click('#btn-gp-menu');
   await sleep(150);
+  // 步骤 1：按任意键确认两只 Joy-Con，再进入步骤 2
+  await page.evaluate(() => { window.__jcL.buttons[4].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcL.buttons[4].pressed = false; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcR.buttons[0].pressed = true; });
+  await sleep(110);
+  await page.evaluate(() => { window.__jcR.buttons[0].pressed = false; });
+  await sleep(110);
+  await page.click('#btn-gp-next');
+  await sleep(140);
   // 左 Joy-Con → P2（与右 Joy-Con 原 P2 互换），右 Joy-Con → P3
   await page.click('#gp-list .gp-item[data-slot="0"] .gp-player-btn[data-player="1"]');
   await sleep(110);
@@ -1126,16 +1178,20 @@ try {
   await sleep(120);
   const gp18Moved = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
   if (gp18Moved !== 'btn-gp-pause') throw new Error(`摇杆应把焦点从继续移到手柄连接: ${gp18Moved}`);
-  await tapJcL(4); // 确认 → 打开手柄连接
+  await tapJcL(4); // 确认 → 打开手柄连接（从步骤 1「确认手柄」开始）
   await sleep(180);
   const gp18Open = await page.evaluate(() => ({
     open: !document.getElementById('screen-gamepad').classList.contains('hidden'),
+    step: window.__GAME__.gpDebug.state().step,
+    step1Shown: !document.getElementById('gp-step1').hidden,
+    nextDisabled: document.getElementById('btn-gp-next').disabled,
     focus: document.querySelector('.gp-focus')?.id || '',
   }));
-  if (!gp18Open.open || gp18Open.focus !== 'btn-gp-done') {
-    throw new Error(`手柄确认应打开手柄连接并聚焦完成: ${JSON.stringify(gp18Open)}`);
+  if (!gp18Open.open || gp18Open.step !== 1 || !gp18Open.step1Shown || !gp18Open.nextDisabled
+    || gp18Open.focus !== 'btn-gp-refresh') {
+    throw new Error(`手柄确认应打开手柄连接步骤 1 并聚焦重新检测: ${JSON.stringify(gp18Open)}`);
   }
-  await tapJcL(10); // 摇杆按下 = 返回 → 回到暂停界面
+  await tapJcL(8); // - 键返回 → 关闭手柄连接，回到暂停界面
   await sleep(160);
   const gp18Back = await page.evaluate(() => ({
     gpOpen: !document.getElementById('screen-gamepad').classList.contains('hidden'),
@@ -1143,7 +1199,7 @@ try {
     focus: document.querySelector('.gp-focus')?.id || '',
   }));
   if (gp18Back.gpOpen || !gp18Back.pause || gp18Back.focus !== 'btn-resume') {
-    throw new Error(`摇杆按下应返回暂停菜单并聚焦继续: ${JSON.stringify(gp18Back)}`);
+    throw new Error(`- 键应关闭手柄连接并回到暂停菜单聚焦继续: ${JSON.stringify(gp18Back)}`);
   }
   await tapJcL(4); // 确认继续
   await sleep(200);
@@ -1208,6 +1264,128 @@ try {
     throw new Error(`开始游戏应自动请求全屏: ${JSON.stringify(fs18Auto)}`);
   }
   console.log('   ✓ 全屏：PWA manifest(fullscreen) / 全屏切换按钮 / 开始自动全屏 / 全屏状态 UI');
+
+  // ⑲ 两只 Joy-Con + Switch Pro 三个手柄同连：两步确认 → 自动 3 人协作 → 各控一名角色
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true,
+      axes: [0, 0],
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false })),
+    });
+    window.__jcL = mk('057e-2006-Joy-Con (L)', 0);
+    window.__jcR = mk('057e-2007-Joy-Con (R)', 1);
+    window.__pro = mk('057e-2009-Pro Controller', 2);
+    navigator.getGamepads = () => [window.__jcL, window.__jcR, window.__pro];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  await page.click('.p-btn[data-p="1"]'); // 先处于单人模式，验证确认后自动切到 3 人协作
+  await sleep(140);
+  const gp19Init = await page.evaluate(() => ({
+    state: window.__GAME__.gpDebug.state(),
+    mode: document.querySelector('.p-btn.active')?.dataset.p || '',
+  }));
+  if (gp19Init.state.assigned.length !== 3) {
+    throw new Error(`应同时识别 3 个手柄: ${JSON.stringify(gp19Init.state)}`);
+  }
+  const gp19BySlot = [...gp19Init.state.assigned].sort((a, b) => a.slot - b.slot);
+  if (gp19BySlot[0].player !== 0 || gp19BySlot[1].player !== 1 || gp19BySlot[2].player !== 2
+    || gp19BySlot[2].kind !== 'pro') {
+    throw new Error(`3 个手柄应自动分配为 P1/P2/P3: ${JSON.stringify(gp19BySlot)}`);
+  }
+  await page.click('#btn-gp-menu');
+  await sleep(160);
+  const gp19Step1 = await page.evaluate(() => ({
+    step: window.__GAME__.gpDebug.state().step,
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    nextDisabled: document.getElementById('btn-gp-next').disabled,
+  }));
+  if (gp19Step1.step !== 1 || gp19Step1.items !== 3 || !gp19Step1.nextDisabled) {
+    throw new Error(`3 手柄步骤 1 异常: ${JSON.stringify(gp19Step1)}`);
+  }
+  // 三个手柄分别按任意键确认：左 Joy-Con 肩键 4 / 右 Joy-Con 面板键 0 / Pro 面板键 1
+  for (const [prop, btn] of [['__jcL', 4], ['__jcR', 0], ['__pro', 1]]) {
+    await page.evaluate(([p, b]) => { window[p].buttons[b].pressed = true; }, [prop, btn]);
+    await sleep(110);
+    await page.evaluate(([p, b]) => { window[p].buttons[b].pressed = false; }, [prop, btn]);
+    await sleep(110);
+  }
+  const gp19Confirmed = await page.evaluate(() => ({
+    confirmed: document.querySelectorAll('#gp-confirm-list .gp-item.confirmed').length,
+    nextDisabled: document.getElementById('btn-gp-next').disabled,
+    focus: document.querySelector('.gp-focus')?.id || '',
+  }));
+  if (gp19Confirmed.confirmed !== 3 || gp19Confirmed.nextDisabled || gp19Confirmed.focus !== 'btn-gp-next') {
+    throw new Error(`3 手柄应全部确认并聚焦下一步: ${JSON.stringify(gp19Confirmed)}`);
+  }
+  await tapJcL(4); // P1 手柄确认键推进到步骤 2
+  await sleep(170);
+  const gp19Step2 = await page.evaluate(() => ({
+    step: window.__GAME__.gpDebug.state().step,
+    step2Shown: !document.getElementById('gp-step2').hidden,
+    items: document.querySelectorAll('#gp-list .gp-item').length,
+    activeP1: !!document.querySelector('#gp-list .gp-item[data-slot="0"] .gp-player-btn[data-player="0"].active'),
+    activeP2: !!document.querySelector('#gp-list .gp-item[data-slot="1"] .gp-player-btn[data-player="1"].active'),
+    activeP3: !!document.querySelector('#gp-list .gp-item[data-slot="2"] .gp-player-btn[data-player="2"].active'),
+    plan: document.getElementById('gp-plan').textContent,
+  }));
+  if (gp19Step2.step !== 2 || !gp19Step2.step2Shown || gp19Step2.items !== 3
+    || !gp19Step2.activeP1 || !gp19Step2.activeP2 || !gp19Step2.activeP3) {
+    throw new Error(`3 手柄步骤 2 角色分配异常: ${JSON.stringify(gp19Step2)}`);
+  }
+  if (!gp19Step2.plan.includes('3 人协作')) {
+    throw new Error(`步骤 2 应提示确认后自动设为 3 人协作: ${gp19Step2.plan}`);
+  }
+  await page.click('#btn-gp-done');
+  await sleep(170);
+  const gp19Applied = await page.evaluate(() => ({
+    mode: document.querySelector('.p-btn.active')?.dataset.p || '',
+    count3: document.querySelector('.count-btn[data-count="3"]')?.classList.contains('active') || false,
+    psetup3: !document.getElementById('psetup3').hidden,
+  }));
+  if (gp19Applied.mode !== 'coop' || !gp19Applied.count3 || !gp19Applied.psetup3) {
+    throw new Error(`确认 3 手柄后应自动切换到 3 人协作: ${JSON.stringify(gp19Applied)}`);
+  }
+  await page.click('#btn-start');
+  await sleep(320);
+  const gp19Start = await page.evaluate(() => window.__GAME__.players.length);
+  if (gp19Start !== 3) throw new Error(`应进入 3 人游戏: ${gp19Start}`);
+  const gp19Pos0 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  await page.evaluate(() => { window.__jcL.axes[1] = -1; }); // 左 Joy-Con 横持：native up → P1 左移
+  await sleep(380);
+  await page.evaluate(() => { window.__jcL.axes[1] = 0; });
+  const gp19Pos1 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  if (gp19Pos0[0] - gp19Pos1[0] < 0.3) {
+    throw new Error(`左 Joy-Con 应移动 P1: ${JSON.stringify([gp19Pos0, gp19Pos1])}`);
+  }
+  if (Math.abs(gp19Pos1[1] - gp19Pos0[1]) > 0.05 || Math.abs(gp19Pos1[2] - gp19Pos0[2]) > 0.05) {
+    throw new Error(`左 Joy-Con 不应移动 P2/P3: ${JSON.stringify([gp19Pos0, gp19Pos1])}`);
+  }
+  await sleep(90);
+  await page.evaluate(() => { window.__jcR.axes[1] = -1; }); // 右 Joy-Con 横持：native up → P2 右移
+  await sleep(380);
+  await page.evaluate(() => { window.__jcR.axes[1] = 0; });
+  const gp19Pos2 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  if (gp19Pos2[1] - gp19Pos1[1] < 0.3) {
+    throw new Error(`右 Joy-Con 应移动 P2: ${JSON.stringify([gp19Pos1, gp19Pos2])}`);
+  }
+  if (Math.abs(gp19Pos2[0] - gp19Pos1[0]) > 0.05 || Math.abs(gp19Pos2[2] - gp19Pos1[2]) > 0.05) {
+    throw new Error(`右 Joy-Con 不应移动 P1/P3: ${JSON.stringify([gp19Pos1, gp19Pos2])}`);
+  }
+  await sleep(90);
+  await page.evaluate(() => { window.__pro.axes[0] = -1; }); // Pro 左摇杆 → P3 左移
+  await sleep(380);
+  await page.evaluate(() => { window.__pro.axes[0] = 0; });
+  const gp19Pos3 = await page.evaluate(() => window.__GAME__.players.map(p => p.bunny.group.position.x));
+  if (gp19Pos2[2] - gp19Pos3[2] < 0.3) {
+    throw new Error(`Switch Pro 应移动 P3: ${JSON.stringify([gp19Pos2, gp19Pos3])}`);
+  }
+  if (Math.abs(gp19Pos3[0] - gp19Pos2[0]) > 0.05 || Math.abs(gp19Pos3[1] - gp19Pos2[1]) > 0.05) {
+    throw new Error(`Switch Pro 不应移动 P1/P2: ${JSON.stringify([gp19Pos2, gp19Pos3])}`);
+  }
+  console.log('   ✓ 2 Joy-Con + Switch Pro 同连：两步确认手柄 → 自动 3 人协作 → 三手柄各控 P1/P2/P3');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

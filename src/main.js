@@ -457,6 +457,9 @@ let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile }]
 const gpMenuPrev = {}; // slot -> 菜单键上一帧状态（边沿触发）
 let gpSig = null; // 连接/分配签名，变化时刷新摘要与界面
 let gpScreenOpen = false;
+let gpStep = 1; // 连接界面步骤：1 确认手柄 / 2 分配角色
+let gpNextArmed = false; // 步骤 1 全部确认后，松开确认键才允许按键推进到步骤 2
+const gpConfirmed = {}; // 本次打开界面已确认的手柄：`slot|id` -> true
 let gpFocus = null; // 手柄菜单导航当前高亮的元素
 const gpNavState = {}; // slot -> { confirm, back, dir, timer } 菜单导航边沿状态
 
@@ -507,7 +510,28 @@ function profileFor(info) {
   return { axesRot: 'none', pullBtns: [0, 1, 4, 5], dropBtns: [10, 11], dpad: true };
 }
 
-// 每帧调用：刷新连接列表、自动分配、菜单键边沿、菜单导航、连接界面实时输入
+// 确认手柄用：同一 slot 且同一设备 id 才视为已确认
+function gpKeyOf(e) { return `${e.slot}|${e.gp.id || ''}`; }
+function isGpConfirmed(e) { return !!gpConfirmed[gpKeyOf(e)]; }
+function allGpConfirmed() {
+  return gpEntries.length > 0 && gpEntries.every(isGpConfirmed);
+}
+// 手柄是否有任意输入（不含 +/- 菜单键）：按键按下或摇杆明显推动
+function gpHasInput(e) {
+  const gp = e.gp;
+  const btns = gp.buttons || [];
+  for (let i = 0; i < btns.length; i++) {
+    if (i === 8 || i === 9) continue;
+    if (btns[i] && btns[i].pressed) return true;
+  }
+  const axes = gp.axes || [];
+  let ax = axes[0] || 0, az = axes[1] || 0;
+  if (e.profile.axesRot === 'L') { const t = ax; ax = az; az = -t; }
+  else if (e.profile.axesRot === 'R') { const t = ax; ax = -az; az = t; }
+  return Math.hypot(ax, az) > 0.65;
+}
+
+// 每帧调用：刷新连接列表、自动分配、确认检测、菜单键边沿、菜单导航、连接界面实时输入
 function refreshGamepads(dt = 0.016) {
   const raw = navigator.getGamepads ? navigator.getGamepads() : [];
   const list = [];
@@ -543,6 +567,21 @@ function refreshGamepads(dt = 0.016) {
     }
   }
   gpEntries = list;
+  // 步骤 1：任意手柄有输入 → 自动确认对应卡片
+  if (gpScreenOpen && gpStep === 1) {
+    let newly = false;
+    for (const e of list) {
+      if (isGpConfirmed(e)) continue;
+      if (gpHasInput(e)) {
+        gpConfirmed[gpKeyOf(e)] = true;
+        newly = true;
+      }
+    }
+    if (newly) {
+      renderGpConfirmList();
+      if (allGpConfirmed() && gpFocus && gpFocus.id === 'btn-gp-refresh') setGpFocus($('btn-gp-next'));
+    }
+  }
   pollGpMenuButtons(list);
   pollGpMenuNav(dt);
   const sig = list.map(e => `${e.slot}|${e.gp.id || ''}|${gpAssign[e.slot]}`).join(';');
@@ -550,7 +589,10 @@ function refreshGamepads(dt = 0.016) {
     gpSig = sig;
     saveGpAssign();
     updateGpSummary();
-    if (gpScreenOpen) renderGpList();
+    if (gpScreenOpen) {
+      if (gpStep === 1) renderGpConfirmList();
+      else { renderGpList(); updateGpPlan(); }
+    }
   }
   if (gpScreenOpen) updateGpLive();
 }
@@ -569,7 +611,12 @@ function pollGpMenuButtons(list) {
 }
 
 function onGamepadMenuButton() {
-  if (gpScreenOpen) { closeGamepadScreen(); return; }
+  if (gpScreenOpen) {
+    // 连接界面：步骤 2 先退回步骤 1，步骤 1 再关闭返回
+    if (gpStep === 2) goGpStep(1);
+    else closeGamepadScreen();
+    return;
+  }
   if (GAME.state === 'playing' || GAME.state === 'paused') togglePause();
   else if (GAME.state === 'over') backToMenu();
 }
@@ -631,22 +678,55 @@ function primeGpInputs() {
   }
 }
 
-// ---------- 手柄连接界面（确认每只手柄控制的角色） ----------
+// ---------- 手柄连接界面（Switch 风格两步：① 确认手柄 → ② 分配角色） ----------
+function applyGpStepUI() {
+  $('gp-step1').hidden = gpStep !== 1;
+  $('gp-step2').hidden = gpStep !== 2;
+  $('gp-step-dot1').classList.toggle('active', gpStep === 1);
+  $('gp-step-dot2').classList.toggle('active', gpStep === 2);
+  $('gp-step-dot1').classList.toggle('done', gpStep === 2);
+  $('gp-step-tip').textContent = gpStep === 1
+    ? '步骤 1 / 2 · 按每只手柄任意键，确认它已连接'
+    : '步骤 2 / 2 · 选择每只手柄控制的角色（P1-P4）';
+}
+
+function goGpStep(n) {
+  if (n === 2 && !allGpConfirmed()) return;
+  gpStep = n;
+  setGpFocus(null);
+  applyGpStepUI();
+  if (n === 1) {
+    renderGpConfirmList();
+  } else {
+    renderGpList();
+    updateGpPlan();
+  }
+  ensureGpFocus($('screen-gamepad'));
+  audio.ensure();
+  audio.tick();
+}
+
 function openGamepadScreen() {
   if (GAME.state !== 'menu' && GAME.state !== 'paused') return;
   dom.screenStart.classList.add('hidden');
   dom.screenPause.classList.add('hidden');
   $('screen-gamepad').classList.remove('hidden');
   gpScreenOpen = true;
+  gpStep = 1;
+  for (const k in gpConfirmed) delete gpConfirmed[k]; // 每次打开都先确认手柄
+  setGpFocus(null);
   refreshGamepads();
-  renderGpList();
+  applyGpStepUI();
+  renderGpConfirmList();
   updateGpSummary();
+  ensureGpFocus($('screen-gamepad'));
 }
 
 function closeGamepadScreen() {
   if (!gpScreenOpen) return;
   gpScreenOpen = false;
   $('screen-gamepad').classList.add('hidden');
+  setGpFocus(null);
   if (GAME.state === 'paused') dom.screenPause.classList.remove('hidden');
   else if (GAME.state === 'menu') dom.screenStart.classList.remove('hidden');
 }
@@ -666,18 +746,146 @@ function updateGpSummary() {
     const a = gpAssign[e.slot];
     return `${e.info.label} → ${a >= 0 ? 'P' + (a + 1) : '未分配'}`;
   });
-  sum.textContent = `已连接 ${n} 个手柄：${parts.join('，')}`;
+  let tip = '';
+  if (GAME.state === 'menu' && pMode === '1' && gpEntries.some(e => gpAssign[e.slot] >= 1)) {
+    tip = ' · 点「手柄连接」确认后自动设为多人';
+  }
+  sum.textContent = `已连接 ${n} 个手柄：${parts.join('，')}${tip}`;
+}
+
+// 步骤 1：确认已连接的手柄（按任意键点亮卡片）
+function renderGpConfirmList() {
+  const listEl = $('gp-confirm-list');
+  const emptyEl = $('gp-empty');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  emptyEl.hidden = gpEntries.length > 0;
+  gpEntries.forEach((e, i) => {
+    const ok = isGpConfirmed(e);
+    const item = document.createElement('div');
+    item.className = 'gp-item gp-confirm' + (ok ? ' confirmed' : '');
+    item.dataset.slot = String(e.slot);
+    const head = document.createElement('div');
+    head.className = 'gp-head';
+    const num = document.createElement('span');
+    num.className = 'gp-num';
+    num.textContent = `手柄 ${i + 1}`;
+    const name = document.createElement('span');
+    name.className = 'gp-name';
+    name.textContent = e.info.label;
+    const badge = document.createElement('span');
+    badge.className = 'gp-type-badge';
+    badge.textContent = e.info.badge;
+    const state = document.createElement('span');
+    state.className = 'gp-confirm-state';
+    state.textContent = ok ? '✅ 已确认' : '按任意键确认…';
+    head.append(num, name, badge, state);
+    item.appendChild(head);
+    const live = document.createElement('div');
+    live.className = 'gp-live';
+    live.textContent = ok ? '已确认 ✓' : '按任意键 / 推动摇杆确认…';
+    item.appendChild(live);
+    item.addEventListener('click', () => confirmGpSlot(e.slot));
+    listEl.appendChild(item);
+  });
+  updateGpConfirmProgress();
+  updateGpLive();
+}
+
+function confirmGpSlot(slot) {
+  const e = gpEntries.find(x => x.slot === slot);
+  if (!e) return;
+  const key = gpKeyOf(e);
+  if (gpConfirmed[key]) return;
+  gpConfirmed[key] = true;
+  audio.ensure();
+  audio.tick();
+  renderGpConfirmList();
+  if (allGpConfirmed()) setGpFocus($('btn-gp-next'));
+}
+
+function updateGpConfirmProgress() {
+  const total = gpEntries.length;
+  const done = gpEntries.filter(isGpConfirmed).length;
+  const tip = $('gp-step-tip');
+  if (tip) {
+    tip.textContent = total
+      ? `步骤 1 / 2 · 按每只手柄任意键确认连接（已确认 ${done} / ${total}）`
+      : '步骤 1 / 2 · 未检测到手柄，请连接后点「重新检测」';
+  }
+  const next = $('btn-gp-next');
+  if (next) next.disabled = !(total > 0 && done === total);
+}
+
+// 步骤 2：按下「完成」时按分配结果自动调整人数/模式（仅在主菜单生效）
+function gpPlannedSetup() {
+  let maxAssigned = -1;
+  for (const e of gpEntries) {
+    const a = gpAssign[e.slot];
+    if (a > maxAssigned) maxAssigned = a;
+  }
+  let willMode = pMode;
+  let willCount = pCount;
+  if (GAME.state === 'menu' && maxAssigned >= 1) {
+    const need = Math.min(4, maxAssigned + 1);
+    if (willCount < need) willCount = Math.max(2, need);
+    if (willMode === '1') willMode = 'coop';
+  }
+  return { maxAssigned, willMode, willCount };
+}
+
+function updateGpPlan() {
+  const planEl = $('gp-plan');
+  if (!planEl) return;
+  const parts = [];
+  for (let p = 0; p < 4; p++) {
+    const es = gpEntries.filter(e => gpAssign[e.slot] === p);
+    if (es.length) parts.push(`P${p + 1} ← ${es.map(e => e.info.label).join(' / ')}`);
+  }
+  const { willMode, willCount } = gpPlannedSetup();
+  let extra = '';
+  if (GAME.state === 'menu' && (willMode !== pMode || willCount !== pCount)) {
+    const modeName = willMode === 'coop' ? '协作' : willMode === 'vs' ? '对战' : '单人';
+    extra = ` · 确认后自动设为 ${willCount} 人${modeName}`;
+  } else if (GAME.state === 'paused') {
+    extra = ' · 对局中修改人数请返回主菜单';
+  }
+  planEl.textContent = (parts.length ? `角色分配：${parts.join('，')}` : '尚未分配角色') + extra;
+}
+
+function applyGpSetup() {
+  if (GAME.state !== 'menu') return;
+  let maxAssigned = -1;
+  for (const e of gpEntries) {
+    const a = gpAssign[e.slot];
+    if (a > maxAssigned) maxAssigned = a;
+  }
+  if (maxAssigned < 1) return;
+  const need = Math.min(4, maxAssigned + 1);
+  let changed = false;
+  if (pCount < need) {
+    pCount = need;
+    localStorage.setItem('bunnyRadishPCount', String(pCount));
+    changed = true;
+  }
+  if (pMode === '1') {
+    pMode = 'coop';
+    localStorage.setItem('bunnyRadishPMode', pMode);
+    changed = true;
+  }
+  if (changed) {
+    resetPlayers();
+    refreshPUI();
+  }
 }
 
 function renderGpList() {
   const listEl = $('gp-list');
-  const emptyEl = $('gp-empty');
   if (!listEl) return;
   // 记录手柄导航当前高亮的分配按钮，重建后恢复（避免确认分配后焦点跳走）
   const focusPlayer = (gpFocus && gpFocus.dataset && gpFocus.dataset.player !== undefined)
     ? { slot: gpFocus.dataset.slot, player: gpFocus.dataset.player } : null;
   listEl.innerHTML = '';
-  emptyEl.hidden = gpEntries.length > 0;
   gpEntries.forEach((e, i) => {
     const a = gpAssign[e.slot];
     const item = document.createElement('div');
@@ -739,6 +947,7 @@ function renderGpList() {
     if (again) setGpFocus(again);
   }
   updateGpLive();
+  updateGpPlan();
 }
 
 function setGpAssign(slot, target) {
@@ -763,12 +972,15 @@ function resetGpAssign() {
   gpSig = '';
   refreshGamepads();
   saveGpAssign();
-  if (gpScreenOpen) renderGpList();
+  if (gpScreenOpen) {
+    if (gpStep === 1) renderGpConfirmList();
+    else { renderGpList(); updateGpPlan(); }
+  }
 }
 
 function updateGpLive() {
   if (!gpScreenOpen) return;
-  document.querySelectorAll('#gp-list .gp-item').forEach(item => {
+  document.querySelectorAll('#gp-confirm-list .gp-item, #gp-list .gp-item').forEach(item => {
     const slot = +item.dataset.slot;
     const e = gpEntries.find(x => x.slot === slot);
     const liveEl = item.querySelector('.gp-live');
@@ -784,6 +996,20 @@ function updateGpLive() {
     const active = pressed.length > 0 || Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3;
     item.classList.toggle('active', active);
     if (liveEl) {
+      const isConfirm = item.classList.contains('gp-confirm');
+      if (isConfirm) {
+        const ok = isGpConfirmed(e);
+        if (ok) {
+          liveEl.textContent = pressed.length
+            ? `已确认 ✓ · 按键 ${pressed.map(i => '#' + i).join(' ')}`
+            : '已确认 ✓';
+        } else {
+          liveEl.textContent = active
+            ? '检测到输入，正在确认…'
+            : '按任意键 / 推动摇杆确认…';
+        }
+        return;
+      }
       let msg = '按任意键 / 推动摇杆测试…';
       if (pressed.length) msg = `按键 ${pressed.map(i => '#' + i).join(' ')}`;
       else if (Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3) msg = `摇杆 (${ax.toFixed(1)}, ${ay.toFixed(1)})`;
@@ -818,10 +1044,12 @@ function setGpFocus(el) {
 }
 
 function ensureGpFocus(root) {
-  if (gpFocus && root.contains(gpFocus) && gpFocus.getClientRects().length > 0) return;
+  if (gpFocus && root.contains(gpFocus) && gpFocus.getClientRects().length > 0 && !gpFocus.disabled) return;
   const els = gpFocusables(root);
-  const preferred = ['btn-start', 'btn-resume', 'btn-gp-done', 'btn-retry']
-    .map(id => $(id)).find(el => el && els.includes(el));
+  const ids = (gpScreenOpen && gpStep === 1)
+    ? (allGpConfirmed() ? ['btn-gp-next', 'btn-gp-refresh'] : ['btn-gp-refresh'])
+    : ['btn-start', 'btn-resume', 'btn-gp-done', 'btn-retry'];
+  const preferred = ids.map(id => $(id)).find(el => el && els.includes(el));
   setGpFocus(preferred || els[0] || null);
 }
 
@@ -876,7 +1104,11 @@ function activateGpFocus() {
 }
 
 function onGpBackNav() {
-  if (gpScreenOpen) { closeGamepadScreen(); return; }
+  if (gpScreenOpen) {
+    // 步骤 2 摇杆按下回上一步；步骤 1 摇杆按下用于确认当前手柄，不返回
+    if (gpStep === 2) goGpStep(1);
+    return;
+  }
   if (GAME.state === 'paused') { togglePause(); return; }
   if (GAME.state === 'over') backToMenu();
 }
@@ -884,6 +1116,29 @@ function onGpBackNav() {
 function pollGpMenuNav(dt) {
   if (GAME.state === 'playing') {
     if (gpFocus) setGpFocus(null);
+    return;
+  }
+  if (gpScreenOpen && gpStep === 1) {
+    // 步骤 1：手柄按键用于确认各自卡片；全部确认且松开键后，再按确认键可推进到步骤 2
+    const root = $('screen-gamepad');
+    ensureGpFocus(root);
+    const entry = gamepadEntryFor(0) || gpEntries[0];
+    if (!entry) return;
+    const gp = entry.gp;
+    const prof = entry.profile;
+    const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
+    const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+    const confirmNow = prof.pullBtns.some(b);
+    const backNow = prof.dropBtns.some(b);
+    const confirmEdge = confirmNow && !st.confirm;
+    st.confirm = confirmNow;
+    st.back = backNow;
+    st.dir = '';
+    if (!allGpConfirmed()) gpNextArmed = false;
+    else if (!confirmNow) gpNextArmed = true;
+    if (confirmEdge && allGpConfirmed() && gpNextArmed && gpFocus && gpFocus.id === 'btn-gp-next') {
+      activateGpFocus();
+    }
     return;
   }
   const root = activeGpMenuRoot();
@@ -1644,14 +1899,21 @@ $('btn-mute').addEventListener('click', () => {
   audio.setMuted(m);
   $('btn-mute').textContent = m ? '🔇' : '🔊';
 });
-// 手柄连接界面（确认每个手柄控制的角色）
+// 手柄连接界面（步骤 1 确认手柄 → 步骤 2 分配角色）
 $('btn-gp-menu').addEventListener('click', () => { audio.ensure(); audio.tick(); openGamepadScreen(); });
 $('btn-gp-pause').addEventListener('click', () => { audio.ensure(); audio.tick(); openGamepadScreen(); });
-$('btn-gp-done').addEventListener('click', () => { audio.ensure(); audio.tick(); closeGamepadScreen(); });
+$('btn-gp-next').addEventListener('click', () => goGpStep(2));
+$('btn-gp-back').addEventListener('click', () => goGpStep(1));
+$('btn-gp-done').addEventListener('click', () => {
+  audio.ensure(); audio.tick();
+  applyGpSetup();
+  closeGamepadScreen();
+});
 $('btn-gp-refresh').addEventListener('click', () => {
   gpSig = '';
   refreshGamepads();
-  renderGpList();
+  if (gpStep === 1) renderGpConfirmList();
+  else { renderGpList(); updateGpPlan(); }
   audio.ensure();
   audio.tick();
 });
@@ -2082,9 +2344,10 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
     state: () => ({
       assigned: gpEntries.map(e => ({
         slot: e.slot, player: gpAssign[e.slot], kind: e.info.kind, side: e.info.side,
-        label: e.info.label, badge: e.info.badge,
+        label: e.info.label, badge: e.info.badge, confirmed: isGpConfirmed(e),
       })),
       screenOpen: gpScreenOpen,
+      step: gpStep,
     }),
     assign: (slot, player) => setGpAssign(slot, player),
     reset: resetGpAssign,
