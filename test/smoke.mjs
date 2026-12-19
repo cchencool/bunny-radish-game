@@ -2417,6 +2417,27 @@ try {
     throw new Error(`持续模式应不倒计时且正计时: ${JSON.stringify({ endlessA, endlessB })}`);
   }
   if (!endlessB.inf) throw new Error(`持续模式道具不应消失: ${JSON.stringify(endlessB)}`);
+  // 持续模式：可装备道具有效时间 ×2；场上空了 3s 内必刷下一个
+  const durT = await page.evaluate(async () => {
+    const G = window.__GAME__;
+    const p = G.players[0];
+    p.slots = [null, null];
+    G.spawnPickup('shovel', p.bunny.group.position.x + 0.3, p.bunny.group.position.z);
+    await new Promise(r => setTimeout(r, 250));
+    const s = p.slots.find(x => x);
+    return s ? s.t : 0;
+  });
+  if (!(durT > 19 && durT <= 20)) throw new Error(`持续模式道具有效时间应翻倍（铁锹 20s）: ${durT}`);
+  const emptyGap = await page.evaluate(async () => {
+    const G = window.__GAME__;
+    G.pickups.clear();
+    let n = 0;
+    while (G.pickups.list.length === 0 && n < 4500) { await new Promise(r => setTimeout(r, 50)); n += 50; }
+    return { ms: n, left: G.pickups.list.length };
+  });
+  if (emptyGap.ms > 3000 || emptyGap.left === 0) {
+    throw new Error(`场上空了应 3s 内刷出新道具: ${JSON.stringify(emptyGap)}`);
+  }
   // 练习：单萝卜单框、拔出扛回框边自动放框计分
   await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('practice'); G.startGame(); });
   await sleep(300);

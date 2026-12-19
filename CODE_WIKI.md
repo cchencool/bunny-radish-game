@@ -431,8 +431,8 @@ bunny-radish-game/
 - **导出**：`EQUIP_KINDS = ['shovel','shoes','magnet','hourglass','umbrella']`（进装备格的 5 种）、`ITEM_META`（名称/单字图标/持续秒数/描述：铁锹 10s 拔取 ×1.7，其余 8s）、`createPickupManager(scene)`。
 - **图标**：8 个 `draw*` canvas 矢量函数（水滴/化肥袋/闹钟/铁锹/运动鞋/磁铁/沙漏/保护伞），漫画粗描边风，128px 烘焙缓存（`_texCache`）。**新增道具必须走这套 canvas 画法，不引入位图**。
 - **`createPickupManager`** 返回 `{ update, checkCollision, collect, clear, spawn, list }`：
-  - `spawn(forceKind?, x?, z?)`：刷新池 `['water','water','fert','fert','clock','clock','shovel','shoes','magnet','hourglass','umbrella']`（水滴/化肥/时钟权重加倍）。
-  - `update(dt, t, onCollect)`：同屏最多 4 个、5-10s 刷一个、寿命 12s、剩余 <3s 闪烁；上下漂浮 + 地面光环脉动。
+  - `spawn(forceKind?, x?, z?)`：刷新池 `['water','water','fert','fert','clock','clock','shovel','shoes','magnet','hourglass','umbrella']`（水滴/化肥/时钟权重加倍）；`configure({expire,cap,boost})` 持续模式 `boost` 追加 shovel/shoes/magnet 各两件加权多刷。
+  - `update(dt, t, onCollect)`：同屏最多 cap 个、5-10s 刷一个、寿命 12s（持续模式 Infinity）、剩余 <3s 闪烁；**场上无道具时 `spawnTimer` 钳到 ≤3s** 保证不长时间空场；上下漂浮 + 地面光环脉动。持续模式装备时长 ×2 在 main.js `handlePickup` 里乘。
   - ⚠️ **`checkCollision`/`near` 标志是遗留设计**：`near` 是每道具一个共享布尔，多人各自调用会互相覆盖（历史 bug，已修）。**现行收集判定在 main.js 按玩家循环直判距离**，主循环调用 `pickups.update(dt, t, null)` 且不设 `near`。新增"按玩家判定"的逻辑不要复用共享标志位。
 
 ### 5.6 [src/world.js](src/world.js) — 场景构建（398 行）

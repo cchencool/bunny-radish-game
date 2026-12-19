@@ -381,17 +381,21 @@ function buildMesh(kind) {
 export function createPickupManager(scene) {
   const pickups = [];
   let spawnTimer = 4;
-  // 持续模式：道具不过期、同屏满额（默认 4）就停刷新
+  // 持续模式：道具不过期、同屏满额（默认 4）就停刷新；boost=可装备道具加权多刷
   let expire = true;
   let cap = 4;
+  let boost = false;
   function configure(opts) {
     expire = opts.expire !== false;
     cap = opts.cap || 4;
+    boost = !!opts.boost;
   }
 
   function spawn(forceKind, px, pz) {
-    const pool = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
+    const base = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
       'shovel', 'shoes', 'magnet', 'hourglass', 'umbrella'];
+    // 持续模式：吸铁/跳跳鞋/铲子各多刷两件，出率约 9% → 18%
+    const pool = boost ? base.concat(['shovel', 'shovel', 'shoes', 'shoes', 'magnet', 'magnet']) : base;
     const kind = forceKind || pool[Math.floor(Math.random() * pool.length)];
     const mesh = buildMesh(kind);
     const x = px !== undefined ? px : -12 + Math.random() * 24;
@@ -403,6 +407,8 @@ export function createPickupManager(scene) {
 
   function update(dt, t, onCollect) {
     spawnTimer -= dt;
+    // 场上无道具时保证 3s 内必刷下一个，不出现长时间空场
+    if (pickups.length === 0 && spawnTimer > 3) spawnTimer = 1 + Math.random() * 2;
     // 同屏最多 cap 个；持续模式下未捡满 cap 个前持续刷新，满额则停刷
     if (spawnTimer <= 0 && pickups.length < cap) {
       spawn();

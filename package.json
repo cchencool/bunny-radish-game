@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node test/smoke.mjs",
-    "build": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --minify && sed 's|./dist/bundle.js|./bundle.js|' index.html > dist/index.html && cp style.css manifest.webmanifest icon.svg dist/",
+    "build": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --minify && sed \"s|./dist/bundle.js|./bundle.js?v=$(date +%s)|\" index.html > dist/index.html && cp style.css manifest.webmanifest icon.svg dist/",
     "dev": "esbuild src/main.js --bundle --outfile=dist/bundle.js --format=esm --watch",
     "serve": "python3 -m http.server 8788 --directory dist"
   },

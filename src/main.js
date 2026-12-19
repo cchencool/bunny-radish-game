@@ -2038,7 +2038,8 @@ function handlePickup(kind, p) {
       }
       return;
     }
-    pl.slots[si] = { key: kind, t: ITEM_META[kind].dur };
+    // 持续模式：道具有效持续时间翻倍
+    pl.slots[si] = { key: kind, t: ITEM_META[kind].dur * (gameMode === 'endless' ? 2 : 1) };
     pickups.collect(p);
     audio.powerup();
     fx.emit('star', new THREE.Vector3(p.x, 1.2, p.z), 8, { speed: 1.6, up: 2.2, size: 0.3, gravity: 2.5 });
@@ -2219,7 +2220,7 @@ function startGame() {
   for (const rad of radishes) rad.reset();
   // --- 玩法模式分支 ---
   GAME.runTime = 0;
-  pickups.configure(gameMode === 'endless' ? { expire: false } : { expire: true });
+  pickups.configure(gameMode === 'endless' ? { expire: false, boost: true } : { expire: true });
   if (practiceBasket) { practiceBasket.destroy(); practiceBasket = null; }
   harvest.setVisible(gameMode !== 'practice');
   if (gameMode === 'practice') {
@@ -2417,7 +2418,7 @@ refreshAutoPullUI();
 // ---------- 玩法模式：经典 / 持续 / 练习 ----------
 const GAME_MODE_DESCS = {
   classic: '限时挑战：倒计时结束结算；道具 12 秒后消失；鼹鼠来袭',
-  endless: '持续模式：时间无限、道具不消失；场上未捡的道具满 4 个就停刷新',
+  endless: '持续模式：时间无限、道具不消失、效果时长 ×2；吸铁/跳跳鞋/铲子多刷，场上空了 3s 内必出新道具',
   practice: '练习模式：只有 1 根萝卜和 1 个框，无鼹鼠/道具/计时；拔出后自己扛回框边放框计分，练方向控制',
 };
 function refreshGameModeUI() {
@@ -3094,7 +3095,12 @@ function animate() {
   fx.update(effDt);
 
   if (GAME.state === 'playing') {
-    updatePlaying(effDt);
+    // 兜底：单帧异常只跳过本帧，不让整个渲染循环卡死（错误仍抛到 console 供测试捕获）
+    try {
+      updatePlaying(effDt);
+    } catch (err) {
+      console.error('updatePlaying frame error', err);
+    }
   }
 
   // 兔子动画（菜单里也待机跳动）
