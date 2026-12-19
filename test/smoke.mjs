@@ -1466,7 +1466,46 @@ try {
     || gp20Sides.join(',') !== 'joycon:L:0:split,joycon:R:1:split') {
     throw new Error(`仅有 Joy-Con 合并款时应拆分为左右两只独立 Joy-Con: ${JSON.stringify(gp20PairOnly)}`);
   }
-  console.log('   ✓ 手柄过滤与身份记忆：忽略 Joy-Con Pair 合并款 / index 变化仍恢复角色 / 卡片显示 id·mapping 调试信息');
+  // 非手柄 HID（键盘/鼠标等，如 Wireless Link-KM）应过滤；同一组 Joy-Con 被原生接口 + 系统标准接口重复上报时只保留一套
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const mk = (id, index, mapping, count) => ({
+      id, index, connected: true, mapping,
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: count }, () => ({ pressed: false })),
+    });
+    window.__gpNoise = {
+      id: 'Wireless Link-KM (Vendor: 362d Product: d108)', index: 0, connected: true, mapping: '',
+      axes: [0, 0, 0, 0, 0, 0],
+      buttons: Array.from({ length: 16 }, () => ({ pressed: false })),
+    };
+    window.__pairNative = mk('Joy-Con L+R (STANDARD GAMEPAD Vendor: 057e Product: 200e)', 1, 'standard', 22);
+    window.__pairDup = mk('Joy-Con (L/R) (STANDARD GAMEPAD)', 2, 'standard', 17);
+    window.__proDedup = mk('Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', 3, 'standard', 18);
+    navigator.getGamepads = () => [window.__gpNoise, window.__pairNative, window.__pairDup, window.__proDedup];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  const gp20Dedup = await page.evaluate(() => window.__GAME__.gpDebug.state());
+  const gp20DedupKinds = gp20Dedup.assigned.map(e => e.kind).sort().join(',');
+  if (gp20Dedup.assigned.length !== 3 || gp20DedupKinds !== 'joycon,joycon,pro'
+    || gp20Dedup.ignoredDupPairs !== 1 || gp20Dedup.ignoredPairs !== 0
+    || gp20Dedup.assigned.some(e => e.kind === 'generic')
+    || !gp20Dedup.assigned.filter(e => e.kind === 'joycon').every(e => e.split && e.rawSlot === 1)) {
+    throw new Error(`应过滤键鼠 HID 并去重重复的 Joy-Con 组合条目（保留原生 200e 接口）: ${JSON.stringify(gp20Dedup)}`);
+  }
+  await page.click('#btn-gp-menu');
+  await sleep(160);
+  const gp20DedupUI = await page.evaluate(() => ({
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    mergeShown: !document.getElementById('gp-merge-note').hidden,
+    mergeText: document.getElementById('gp-merge-note').textContent,
+  }));
+  if (gp20DedupUI.items !== 3 || !gp20DedupUI.mergeShown || !gp20DedupUI.mergeText.includes('重复')) {
+    throw new Error(`步骤 1 应只显示 3 张卡片并提示已去重重复组合: ${JSON.stringify(gp20DedupUI)}`);
+  }
+  await page.evaluate(() => window.__GAME__.gpDebug.close());
+  console.log('   ✓ 手柄过滤与身份记忆：忽略 Joy-Con Pair 合并款 / 过滤键鼠 HID / 去重重复组合 / index 变化仍恢复角色 / 卡片显示 id·mapping 调试信息');
 
   // ㉑ Chrome 标准映射（浏览器已把单只 Joy-Con 重映射为横持布局）：不再二次旋转 / 菜单键只认 -/+ / 合并款 L+R 过滤
   await page.evaluate(() => {

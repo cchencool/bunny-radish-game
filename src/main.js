@@ -471,6 +471,7 @@ const gpAssignById = gpStored.byId; // 设备身份 deviceKey -> playerIdx
 const gpLegacySlot = gpStored.legacy; // 旧版按槽位分配（一次性迁移）
 let gpEntries = []; // 当前连接的手柄 [{ slot, gp, info, profile, deviceKey, virtualHalf? }]
 let gpIgnoredPairs = 0; // 本帧被过滤的 Joy-Con 合并款数量
+let gpIgnoredDupPairs = 0; // 本帧被去重的重复 Joy-Con 组合条目数量（保留任天堂原生接口那条）
 let gpDiagText = ''; // 连接界面底部：浏览器原始槽位占用情况诊断
 let gpKnownKeys = new Set(); // 上一帧已识别设备身份 key（检测热插拔新增）
 let gpHotplugText = ''; // 连接界面顶部热插拔提示
@@ -533,6 +534,16 @@ function classifyGamepad(gp) {
     label: id ? id.replace(/\s*\(.*$/, '').slice(0, 26) || '通用手柄' : '通用手柄',
     badge: '标准映射',
   };
+}
+
+// 过滤被浏览器误暴露成手柄的键盘/鼠标/触控板/无线键鼠接收器等非手柄 HID（如 Wireless Link-KM）
+function isNonGamepadDevice(info, gp) {
+  if (!info || info.kind !== 'generic') return false;
+  const id = String((gp && gp.id) || '');
+  const low = id.toLowerCase();
+  // 明确是常见通用手柄的保留
+  if (/xbox|dualshock|dualsense|playstation|gamepad|game controller|8bitdo|hori|stadia|steam/i.test(low)) return false;
+  return /\b(keyboard|kbd|mouse|touchpad|trackpad|presenter|remote)\b|link[-_ ]?km\b/i.test(low);
 }
 
 function profileFor(info, gp) {
@@ -802,6 +813,8 @@ function refreshGamepads(dt = 0.016) {
     if (!gp || gp.connected === false) continue;
     if (seenPads.has(gp)) continue; // 同一对象被重复暴露时只取一次
     seenPads.add(gp);
+    const info = classifyGamepad(gp);
+    if (isNonGamepadDevice(info, gp)) continue; // 忽略键盘/鼠标等非手柄 HID
     let slot = (typeof gp.index === 'number') ? gp.index : i;
     // 极少数环境会出现两个条目共用同一 index：给后者分配合成槽位，避免分配互相覆盖
     if (usedSlots.has(slot)) {
@@ -810,19 +823,31 @@ function refreshGamepads(dt = 0.016) {
       slot = s;
     }
     usedSlots.add(slot);
-    const info = classifyGamepad(gp);
     detected.push({ slot, gp, info, profile: profileFor(info, gp), rawGp: gp, rawSlot: slot });
   }
   // 处理合并款 Joy-Con：
   // ① 同时存在独立 Joy-Con 条目 → 忽略合并款，避免同一组 Joy-Con 重复占位；
-  // ② 只有合并款（很多浏览器/系统把两只 Joy-Con 合并成一个条目）→ 虚拟拆成左右两只独立 Joy-Con 使用。
+  // ② 只有合并款（很多浏览器/系统把两只 Joy-Con 合并成一个条目）→ 虚拟拆成左右两只独立 Joy-Con 使用；
+  // ③ macOS 上同一组 Joy-Con 可能同时被任天堂原生驱动（带 057e/200e、按键更全）与系统 GameController
+  //    （如 Joy-Con (L/R) (STANDARD GAMEPAD)）各上报一遍 → 优先保留原生接口条目，忽略重复的那套。
   const hasIndividualJc = detected.some(e => e.info.kind === 'joycon');
+  const pairEntries = detected.filter(e => e.info.kind === 'joycon-pair');
+  const keptPairs = new Set();
+  if (!hasIndividualJc && pairEntries.length) {
+    const nativePairs = pairEntries.filter(e => !!gpProductId(String(e.gp.id || '')));
+    for (const e of (nativePairs.length ? nativePairs : pairEntries)) keptPairs.add(e);
+  }
   const list = [];
   gpIgnoredPairs = 0;
+  gpIgnoredDupPairs = 0;
   for (const e of detected) {
     if (e.info.kind === 'joycon-pair') {
       if (hasIndividualJc) {
         gpIgnoredPairs++;
+        continue;
+      }
+      if (!keptPairs.has(e)) {
+        gpIgnoredDupPairs++;
         continue;
       }
       list.push(makeSplitJoycon(e, 'L'), makeSplitJoycon(e, 'R'));
@@ -1085,10 +1110,11 @@ function renderGpConfirmList() {
   emptyEl.hidden = gpEntries.length > 0;
   const mergeNote = $('gp-merge-note');
   if (mergeNote) {
-    mergeNote.hidden = !gpIgnoredPairs;
-    mergeNote.textContent = gpIgnoredPairs
-      ? `已自动忽略 ${gpIgnoredPairs} 个「Joy-Con 合并款」条目，避免与独立 Joy-Con 重复占用角色`
-      : '';
+    const notes = [];
+    if (gpIgnoredPairs) notes.push(`已自动忽略 ${gpIgnoredPairs} 个「Joy-Con 合并款」条目，避免与独立 Joy-Con 重复占用角色`);
+    if (gpIgnoredDupPairs) notes.push(`已自动忽略 ${gpIgnoredDupPairs} 个重复上报的 Joy-Con 组合条目（已保留任天堂原生接口）`);
+    mergeNote.hidden = notes.length === 0;
+    mergeNote.textContent = notes.join('；');
   }
   refreshGpNotes();
   gpEntries.forEach((e, i) => {
@@ -2825,6 +2851,7 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
         rawSlot: e.rawSlot !== undefined ? e.rawSlot : e.slot,
       })),
       ignoredPairs: gpIgnoredPairs,
+      ignoredDupPairs: gpIgnoredDupPairs,
       screenOpen: gpScreenOpen,
       step: gpStep,
     }),
