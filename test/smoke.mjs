@@ -2297,6 +2297,83 @@ try {
   await sleep(120);
   console.log('   ✓ WebKit/GameController 标准映射：A=0/B=1/X=2/Y=3；拆分与单只 R 游戏中 Y上/A下/B左/X右、菜单 X确认/B返回/Y上/A下');
 
+  // ㉗ 收获筐 + 配装：拔走的萝卜收进围栏外筐里越堆越高越大；配装页四部位自由组合 + 预设套装 + 持久化
+  await page.evaluate(() => { window.__GAME__.backToMenu(); });
+  await sleep(150);
+  await page.evaluate(() => { window.__GAME__.startGame(); });
+  await sleep(250);
+  const harvestBefore = await page.evaluate(() => window.__GAME__.harvest.count);
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    for (let i = 0; i < 3; i++) {
+      const rad = G.radishes[i];
+      rad.data.state = 'ripe';
+      rad.data.growth = 1;
+      G.succeedPull(rad, G.players[0]);
+    }
+  });
+  await sleep(120);
+  const harvestAfter = await page.evaluate(() => ({
+    count: window.__GAME__.harvest.count,
+    pile: window.__GAME__.harvest.pileCount,
+    scale: window.__GAME__.harvest.crateScale,
+  }));
+  if (harvestAfter.count !== harvestBefore + 3 || harvestAfter.pile !== 3 || harvestAfter.scale <= 1) {
+    throw new Error(`收获筐应收下拔走的萝卜并整筐放大: ${JSON.stringify({ harvestBefore, harvestAfter })}`);
+  }
+  await page.evaluate(() => { window.__GAME__.backToMenu(); });
+  await sleep(150);
+  await page.click('#btn-outfit-menu');
+  await sleep(150);
+  const outfitUI = await page.evaluate(() => ({
+    open: !document.getElementById('screen-outfit').classList.contains('hidden'),
+    presets: document.querySelectorAll('#outfit-presets .outfit-preset').length,
+    cats: document.querySelectorAll('#outfit-cats .outfit-cat').length,
+    items: document.querySelectorAll('#outfit-items .outfit-item').length,
+  }));
+  if (!outfitUI.open || outfitUI.presets !== 5 || outfitUI.cats !== 4 || outfitUI.items !== 6) {
+    throw new Error(`配装页应含 5 预设 / 4 部位 / 当前部位 6 个选项（含无）: ${JSON.stringify(outfitUI)}`);
+  }
+  // 预设套装：田园风一键穿好
+  await page.evaluate(() => { document.querySelectorAll('#outfit-presets .outfit-preset')[0].click(); });
+  await sleep(100);
+  let outfitState = await page.evaluate(() => ({
+    cfg: window.__GAME__.outfits[0],
+    ls: JSON.parse(localStorage.getItem('bunnyRadishOutfit1') || 'null'),
+    attached: window.__GAME__.attachedCostume(window.__GAME__.bunny).length,
+  }));
+  if (outfitState.cfg.head !== 'strawhat' || outfitState.cfg.clothes !== 'apron'
+    || !outfitState.ls || outfitState.ls.head !== 'strawhat' || outfitState.attached !== 4) {
+    throw new Error(`预设套装应生效并写入 localStorage: ${JSON.stringify(outfitState)}`);
+  }
+  // 自由组合：手持部位换魔法棒（顺序：无/胡萝卜/耙子/魔法棒/气球/画笔 → 索引 3）
+  await page.evaluate(() => { document.querySelectorAll('#outfit-cats .outfit-cat')[1].click(); });
+  await sleep(80);
+  await page.evaluate(() => { document.querySelectorAll('#outfit-items .outfit-item')[3].click(); });
+  await sleep(80);
+  outfitState = await page.evaluate(() => ({ cfg: { ...window.__GAME__.outfits[0] }, attached: window.__GAME__.attachedCostume(window.__GAME__.bunny).length }));
+  if (outfitState.cfg.hand !== 'wand' || outfitState.cfg.head !== 'strawhat' || outfitState.attached !== 4) {
+    throw new Error(`自由组合应只替换手持部位: ${JSON.stringify(outfitState)}`);
+  }
+  // 关闭配装页回到主菜单
+  await page.click('#btn-outfit-close');
+  await sleep(120);
+  const outfitBack = await page.evaluate(() => ({
+    outfitHidden: document.getElementById('screen-outfit').classList.contains('hidden'),
+    startShown: !document.getElementById('screen-start').classList.contains('hidden'),
+  }));
+  if (!outfitBack.outfitHidden || !outfitBack.startShown) {
+    throw new Error(`配装页关闭后应回到主菜单: ${JSON.stringify(outfitBack)}`);
+  }
+  // 刷新后配装从 localStorage 恢复
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction('window.__GAME__ !== undefined', { timeout: 10000 });
+  const reloadedOutfit = await page.evaluate(() => window.__GAME__.outfits[0]);
+  if (reloadedOutfit.head !== 'strawhat' || reloadedOutfit.hand !== 'wand') {
+    throw new Error(`刷新后配装应恢复: ${JSON.stringify(reloadedOutfit)}`);
+  }
+  console.log('   ✓ 收获筐与配装：萝卜入筐越堆越高越大；头部/手持/背部/衣服自由组合 + 5 预设套装 + 刷新恢复');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));

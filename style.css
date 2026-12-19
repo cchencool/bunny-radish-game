@@ -480,3 +480,33 @@ body.fs-unsupported .fs-btn, body.fs-unsupported .fs-btn-text { display: none !i
 }
 .slot.filled { background: #fff; }
 .slot .t { position: absolute; right: 2px; bottom: 0; font-size: 11px; color: #8a7460; }
+
+/* ---------- 配装界面：卡片置底，画面上方留给兔子试衣预览 ---------- */
+#screen-outfit { z-index: 23; align-items: flex-end; padding-bottom: 10px; }
+.outfit-card { width: min(660px, 94vw); max-height: 56vh; text-align: left; transform: rotate(0deg); }
+.outfit-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.outfit-head h1 { margin: 0; font-size: 24px; }
+.outfit-head .btn-ghost { width: auto; margin: 0; padding: 6px 16px; font-size: 14px; }
+.outfit-players { display: flex; gap: 8px; margin-bottom: 4px; }
+.outfit-players:empty { display: none; }
+.outfit-ptab, .outfit-preset, .outfit-cat, .outfit-item {
+  font-family: inherit; font-weight: 900; color: #8a7460; background: #fff;
+  border: 3px solid var(--ink); border-radius: 12px; cursor: pointer;
+  box-shadow: 0 3px 0 rgba(43, 35, 32, .45); transition: transform .1s, background .1s;
+}
+.outfit-ptab { flex: 1; padding: 6px 4px; font-size: 14px; }
+.outfit-ptab:hover, .outfit-preset:hover, .outfit-cat:hover, .outfit-item:hover { transform: translateY(-2px); background: var(--paper2); }
+.outfit-ptab.active, .outfit-preset.active, .outfit-item.active {
+  color: #fff; background: linear-gradient(180deg, #ffa04d, var(--carrot-deep));
+  text-shadow: 1px 1px 0 rgba(43, 35, 32, .4);
+}
+.outfit-cat.active { background: linear-gradient(180deg, #8ce99a, #2f9e44); }
+.outfit-sec-label { font-size: 12px; font-weight: 900; color: #a58363; letter-spacing: 2px; margin: 8px 0 5px; }
+.outfit-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.outfit-preset { flex: 1 1 30%; padding: 7px 6px; font-size: 14px; }
+.outfit-cats { display: flex; gap: 8px; margin-bottom: 8px; }
+.outfit-cat { flex: 1; padding: 6px 4px; font-size: 14px; }
+.outfit-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.outfit-item { flex: 1 1 28%; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 4px; font-size: 13px; }
+.outfit-item .oi { font-size: 22px; line-height: 1.2; }
+#outfit-desc { text-align: center; margin-top: 8px; }

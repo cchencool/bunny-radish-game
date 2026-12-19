@@ -14,7 +14,7 @@
 npm run build                                  # esbuild --bundle --minify → dist/（含 index.html 注入与 style.css / manifest.webmanifest / icon.svg 拷贝）
 npm run dev                                    # watch 模式
 python3 -m http.server 8788 --directory dist   # 本地服务；挂了用 nohup 重启
-node test/smoke.mjs                            # 全量玩法断言 ①-㉖（主力回归）
+node test/smoke.mjs                            # 全量玩法断言 ①-㉗（主力回归）
 node test/mobile.mjs                           # 移动端摇杆/不滚动
 node test/limbs.mjs                            # 四肢造型回归（截图留档）
 node test/styles.mjs                            # 5 版兔子形象截图
@@ -34,6 +34,8 @@ node test/menu-style.mjs                       # 菜单形象/模式 UI 截图
 | `src/radish.js` | 萝卜/卷心菜品种与生长状态机（growing→ripe→pulled/stolen） |
 | `src/pickups.js` | 道具：8 种漫画矢量图标（canvas 绘制 sprite）、刷新池、`EQUIP_KINDS`/`ITEM_META` 导出 |
 | `src/minimap.js` | 雷达 canvas；`update(..., players)` 接受玩家数组（单玩家回退兼容） |
+| `src/harvest.js` | 围栏外收获筐 `(18, 2.5)`：拔走的萝卜入筐堆叠（黄金角螺旋 + 每 6 根一层），整筐随数量对数放大，canvas 计数牌「🧺 收获 N」；`startGame/backToMenu` 调 `reset()` |
+| `src/costume.js` | 配装系统：头部/手持/背部/衣服 ×5 部件 + 5 预设套装；`applyCostume(bunny, cfg)` 挂到 `rigParts`（head/arms[1]/rig），`setStyle()` 重建 rig 后**必须重新 applyCostume** |
 | `src/world.js` / `theme.js` / `fx.js` / `audio.js` | 场景 / 卡通材质+描边 / 粒子震屏 / WebAudio |
 
 main.js 关键区域（行号随改动漂移，按名字找）：players 基础设施（`makePlayer`/`resetPlayers`/`playerMid`）→ 输入（`KEYMAPS`/`readMoveDir`/`onPress`/手柄 `readGamepad`）→ 拔取（`startPull`/`endPull`/`succeedPull`/`failPull`）→ 塞子（`cork` 对象携带者制）→ 鼹鼠事件（`handleMoleEvent`/`checkMoleCollision`）→ HUD（`updateHud`/`updateSlotHud`）→ `startGame`/`gameOver` → 菜单接线 → `updatePlaying`（每玩家循环）→ animate/相机 → 文件尾 `window.__GAME__` debug 钩子。
@@ -55,7 +57,8 @@ main.js 关键区域（行号随改动漂移，按名字找）：players 基础�
 - **独立全屏**：`enterFullscreen/exitFullscreen/toggleFullscreen/refreshFullscreenUI`（含 webkit 前缀与 `navigationUI:'hide'`，`fullscreenchange` 时校正画布尺寸并把 HUD/菜单图标切为退出态）；`#btn-start`/`#btn-retry` 点击自动请求全屏；按钮 `.fs-btn`（HUD）/`.fs-btn-text`（主菜单/暂停/结算）；`manifest.webmanifest` 声明 `display: fullscreen`，`icon.svg` 为其图标，构建时拷入 `dist/`；不支持全屏且非 standalone 时 `body.fs-unsupported` 隐藏按钮并显示 `#fs-hint`。smoke ⑱ 用 stub `requestFullscreen`/`fullscreenElement` 验证。
 - **多人运镜等权重**：相机取所有玩家位置包围盒中心 + 按视锥自适应拉远（`k∈[1,3.2]`），smoke ⑯ 断言四角玩家全在 NDC 画面内且中心不偏；雷达/装备格 top 在 `updateHud` 里动态避开分数面板（面板随人数变高，曾盖住分数行）。
 - **自动开拔选项**：主菜单 `#autopull-row` 两个 `.autopull-btn[data-auto="0|1"]`，`autoPull` 持久化在 `bunnyRadishAutoPull`（默认关）。`updatePlaying` 每玩家：`!pull.active && autoCd<=0` 且由 `findAutoPullRadish` 命中（`AUTO_PULL_RANGE=1.5`、朝向点积≥0.45；移动中还需移动方向朝萝卜≥0.35）→ `pl.autoPull=true` + `startPull`；hold 模式 `held` 包含 `autoPull && pl.autoPull`；自动拔取中朝萝卜推方向保持并停下（`autoKeep`），改向/离开才 `endPull`；`endPull` 清 `pl.autoPull` 并设 `autoCd=0.6` 防立刻重触发。smoke ㉔ 覆盖。
-- localStorage 键：`bunnyRadishStyle1`~`bunnyRadishStyle4`、`bunnyRadishPCount`、`bunnyRadishPMode`、`bunnyRadishDiff`、`bunnyRadishPullMode`、`bunnyRadishAutoPull`、`bunnyRadishGpAssign`、最佳分数（仅单人记录）。
+- localStorage 键：`bunnyRadishStyle1`~`bunnyRadishStyle4`、`bunnyRadishPCount`、`bunnyRadishPMode`、`bunnyRadishDiff`、`bunnyRadishPullMode`、`bunnyRadishAutoPull`、`bunnyRadishGpAssign`、`bunnyRadishOutfit1`~`4`（配装 `{head,hand,back,clothes}`，值为部件 id 或 null）、最佳分数（仅单人记录）。
+- **配装/收获筐不变量**：配装页 `#screen-outfit` 在主菜单经 `#btn-outfit-menu` 打开，`outfitOpen` 时 `activeGpMenuRoot`/`onGpBackNav` 都先处理它（手柄返回键关页）；相机在 `outfitOpen` 时聚焦选中玩家兔子（卡片置底）。收获筐只在 `updatePlaying` 里 `update(dt)` 做 pop-in/放大回落；`succeedPull` 调 `harvest.add(type)`，计数牌与 `#over-harvest` 同步。
 
 ## 约定与坑
 

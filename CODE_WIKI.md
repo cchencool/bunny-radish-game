@@ -96,7 +96,7 @@ python3 -m http.server 8788 --directory dist   # 等价的手动本地服务（�
 
 ```bash
 # 前置：本地 8788 服务在跑 dist/
-node test/smoke.mjs       # 主力回归：全玩法断言 ①-㉖（必须全绿）
+node test/smoke.mjs       # 主力回归：全玩法断言 ①-㉗（必须全绿）
 node test/mobile.mjs      # 移动端摇杆可见可拖、页面不滚动
 node test/limbs.mjs       # 四肢造型回归（4 张截图留档）
 node test/styles.mjs      # 5 版兔子形象截图
@@ -264,18 +264,20 @@ bunny-radish-game/
 ├── manifest.webmanifest    # PWA 清单（display: fullscreen），构建时拷入 dist/
 ├── icon.svg                # 应用图标（胡萝卜），manifest 与构建产物引用
 ├── src/
-│   ├── main.js             # ★ 主循环/状态机/输入/手柄/全屏/拔取/玩家/塞子/HUD/菜单（2093 行，最大文件）
+│   ├── main.js             # ★ 主循环/状态机/输入/手柄/全屏/拔取/玩家/塞子/HUD/菜单/配装接线（3038 行，最大文件）
 │   ├── world.js            # 场景构建：天空/灯光/草地/菜地/栅栏/云/花/树/篮/蝴蝶/花瓣
 │   ├── bunny.js            # 兔子程序化建模：BUNNY_STYLES 5 版风格、换装、配色、四肢动画
 │   ├── radish.js           # 作物品种表 + 三种身体造型 + 生长状态机
 │   ├── mole.js             # 鼹鼠管理器：地洞/出洞/目标AI/偷取/追夺/软碰撞/塞子状态
 │   ├── pickups.js          # 道具：8 种 canvas 矢量图标 + 刷新池 + 装备格元数据
+│   ├── harvest.js          # 围栏外收获筐：萝卜入筐堆叠、整筐随数量放大、计数牌
+│   ├── costume.js          # 配装系统：头/手持/背/衣 ×5 部件 + 5 预设套装 + 挂载管理
 │   ├── minimap.js          # 左上角小雷达（canvas 2D）
 │   ├── theme.js            # 卡通材质/描边/调色板/canvas 贴图工厂（全项目视觉基石）
 │   ├── fx.js               # sprite 粒子池（泥土/星星/烟团）
 │   └── audio.js            # WebAudio 合成音效 + 五声音阶 BGM
 ├── test/
-│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（2072 行）
+│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（2389 行）
 │   ├── mobile.mjs          # 移动端摇杆/不滚动断言（390×844 触屏视口）
 │   ├── limbs.mjs           # 四肢造型回归截图
 │   ├── styles.mjs          # 5 版形象截图

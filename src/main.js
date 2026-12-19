@@ -6,6 +6,8 @@ import { createMoleManager } from './mole.js';
 import { createMinimap } from './minimap.js';
 import { createPickupManager, EQUIP_KINDS, ITEM_META } from './pickups.js';
 import { createFx } from './fx.js';
+import { createHarvest } from './harvest.js';
+import { applyCostume, OUTFIT_SLOTS, OUTFIT_PARTS, OUTFIT_PRESETS, matchedPreset, emptyOutfit, attachedParts } from './costume.js';
 import { toonMat, addOutline } from './theme.js';
 import { audio } from './audio.js';
 
@@ -42,10 +44,31 @@ bunnyPool.forEach((b, i) => {
   scene.add(b.group); // 仅活跃玩家可见（resetPlayers 控制）
 });
 const bunny = bunnyPool[0]; // P1 兼容别名（菜单待机 / 调试钩子）
+
+// 配装（P1-P4 各自独立）：四部位自由组合 + 预设套装，localStorage 持久化
+function loadOutfit(i) {
+  const cfg = emptyOutfit();
+  try {
+    const raw = JSON.parse(localStorage.getItem('bunnyRadishOutfit' + (i + 1)) || 'null');
+    if (raw && typeof raw === 'object') {
+      for (const slot of OUTFIT_SLOTS) {
+        const v = raw[slot.key];
+        if (typeof v === 'string' && OUTFIT_PARTS[slot.key].some(p => p.id === v)) cfg[slot.key] = v;
+      }
+    }
+  } catch (_) { /* 损坏数据按无配装处理 */ }
+  return cfg;
+}
+function saveOutfit(i) {
+  localStorage.setItem('bunnyRadishOutfit' + (i + 1), JSON.stringify(outfits[i]));
+}
+const outfits = [0, 1, 2, 3].map(i => loadOutfit(i));
+bunnyPool.forEach((b, i) => applyCostume(b, outfits[i]));
 const moles = createMoleManager(scene);
 const pickups = createPickupManager(scene);
 const minimap = createMinimap(document.getElementById('minimap'));
 const fx = createFx(scene);
+const harvest = createHarvest(scene); // 围栏外收获筐：拔走的萝卜越堆越高
 
 // juice 状态
 let hitstop = 0;
@@ -352,6 +375,7 @@ function resetPlayers() {
   for (const pl of players) {
     pl.bunny.setStyle(pl.style);
     pl.bunny.setTint(pl.tint);
+    applyCostume(pl.bunny, outfits[pl.idx]); // setStyle 重建 rig 后重新挂配装
   }
   bunnyPool.forEach((b, i) => { b.group.visible = i < players.length; });
 }
@@ -1389,6 +1413,7 @@ function updateGpLive() {
 
 // ---------- P1 手柄菜单导航（摇杆/十字键 选择 · 拔取键 确认 · 摇杆按下 返回） ----------
 function activeGpMenuRoot() {
+  if (outfitOpen) return $('screen-outfit');
   if (gpScreenOpen) return $('screen-gamepad');
   for (const id of ['screen-pause', 'screen-over', 'screen-start']) {
     const el = $(id);
@@ -1417,7 +1442,7 @@ function ensureGpFocus(root) {
   const els = gpFocusables(root);
   const ids = (gpScreenOpen && gpStep === 1)
     ? (allGpConfirmed() ? ['btn-gp-next', 'btn-gp-refresh'] : ['btn-gp-refresh'])
-    : ['btn-start', 'btn-resume', 'btn-gp-done', 'btn-retry'];
+    : ['btn-start', 'btn-outfit-close', 'btn-resume', 'btn-gp-done', 'btn-retry'];
   const preferred = ids.map(id => $(id)).find(el => el && els.includes(el));
   setGpFocus(preferred || els[0] || null);
 }
@@ -1495,6 +1520,7 @@ function activateGpFocus() {
 }
 
 function onGpBackNav() {
+  if (outfitOpen) { closeOutfitScreen(); return; }
   if (gpScreenOpen) {
     // 步骤 2 摇杆按下回上一步；步骤 1 摇杆按下用于确认当前手柄，不返回
     if (gpStep === 2) goGpStep(1);
@@ -1753,6 +1779,9 @@ function succeedPull(rad, pl = players[0]) {
   flyAnimations.push({ rad, t: 0 });
   rad.data.state = 'pulled';
   rad.data.regrowTimer = 2.5 + Math.random() * 2;
+  // 拔走的萝卜收进围栏外收获筐：一直堆、越堆越高越大
+  harvest.add(type);
+  fx.emit('star', new THREE.Vector3(harvest.x, 1.4, harvest.z), 6, { speed: 1.8, up: 2.4, size: 0.3, gravity: 3, life: 0.7 });
   audio.pop();
   if (pl.combo >= 2) audio.combo(pl.combo);
 
@@ -2093,6 +2122,7 @@ function startGame() {
   hitstop = 0; shakeTime = 0; fovT = 0;
   regrowQueue.length = 0;
   flyAnimations.length = 0;
+  harvest.reset(); // 新一局收获筐重新堆
   for (const rad of radishes) rad.reset();
   dom.buff.classList.add('hidden');
   document.getElementById('slot-ui').classList.remove('hidden');
@@ -2101,6 +2131,8 @@ function startGame() {
   dom.screenOver.classList.add('hidden');
   dom.screenPause.classList.add('hidden');
   $('screen-gamepad').classList.add('hidden');
+  $('screen-outfit').classList.add('hidden');
+  outfitOpen = false;
   gpScreenOpen = false;
   dom.hud.classList.remove('hidden');
   if (isTouchDevice) {
@@ -2123,6 +2155,7 @@ function gameOver() {
   }
   dom.overCount.textContent = GAME.radishCount;
   dom.overCombo.textContent = GAME.maxCombo;
+  $('over-harvest').textContent = harvest.count;
   const vs = pMode === 'vs' && players.length > 1;
   // 分数滚动 count-up（对战取最高分）
   const target = vs ? Math.max(...players.map(p => p.score)) : GAME.score;
@@ -2185,9 +2218,12 @@ function backToMenu() {
   for (const pl of players) endPull(pl);
   moles.clear();
   pickups.clear();
+  harvest.reset();
   dom.screenPause.classList.add('hidden');
   dom.screenOver.classList.add('hidden');
   $('screen-gamepad').classList.add('hidden');
+  $('screen-outfit').classList.add('hidden');
+  outfitOpen = false;
   gpScreenOpen = false;
   dom.hud.classList.add('hidden');
   dom.touch.classList.add('hidden');
@@ -2281,6 +2317,7 @@ for (let i = 0; i < 4; i++) {
       bunnyStyles[i] = btn.dataset.style;
       localStorage.setItem('bunnyRadishStyle' + (i + 1), bunnyStyles[i]);
       bunnyPool[i].setStyle(bunnyStyles[i]);
+      applyCostume(bunnyPool[i], outfits[i]); // setStyle 重建 rig 后重新挂配装
       for (const pl of players) if (pl.idx === i) pl.style = bunnyStyles[i];
       lastStyleKey = btn.dataset.style;
       refreshStyleUI();
@@ -2315,6 +2352,7 @@ document.querySelectorAll('.count-btn').forEach(btn => {
     localStorage.setItem('bunnyRadishPCount', String(pCount));
     resetPlayers(); // 菜单待机同步预览全部玩家
     refreshPUI();
+    if (outfitOpen) refreshOutfitUI();
     audio.ensure();
     audio.tick();
   });
@@ -2343,12 +2381,111 @@ document.querySelectorAll('.p-btn').forEach(btn => {
     localStorage.setItem('bunnyRadishPMode', pMode);
     resetPlayers(); // 菜单待机同步预览全部玩家
     refreshPUI();
+    if (outfitOpen) refreshOutfitUI();
     audio.ensure();
     audio.tick();
   });
 });
 refreshStyleUI();
 refreshPUI();
+
+// ---------- 配装界面 ----------
+let outfitOpen = false;
+let outfitPlayer = 0;
+let outfitCat = 'head';
+function applyOutfitToPlayer(i) {
+  applyCostume(bunnyPool[i], outfits[i]);
+}
+function outfitDescText(i) {
+  const parts = [];
+  for (const slot of OUTFIT_SLOTS) {
+    const p = outfits[i][slot.key] && OUTFIT_PARTS[slot.key].find(x => x.id === outfits[i][slot.key]);
+    parts.push(p ? p.name : '无');
+  }
+  return `P${i + 1} 当前：${parts.join(' + ')}`;
+}
+function setOutfitPart(i, slotKey, partId) {
+  outfits[i][slotKey] = partId;
+  saveOutfit(i);
+  applyOutfitToPlayer(i);
+  refreshOutfitUI();
+  audio.ensure();
+  audio.tick();
+}
+function refreshOutfitUI() {
+  // 玩家页签（仅多人显示）
+  const pRow = $('outfit-players');
+  pRow.innerHTML = '';
+  if (pMode !== '1') {
+    for (let i = 0; i < pCount; i++) {
+      const b = document.createElement('button');
+      b.className = 'outfit-ptab' + (i === outfitPlayer ? ' active' : '');
+      b.textContent = `P${i + 1}`;
+      b.addEventListener('click', () => { outfitPlayer = i; refreshOutfitUI(); audio.ensure(); audio.tick(); });
+      pRow.appendChild(b);
+    }
+  }
+  // 预设套装
+  const presetRow = $('outfit-presets');
+  presetRow.innerHTML = '';
+  const matched = matchedPreset(outfits[outfitPlayer]);
+  for (const p of OUTFIT_PRESETS) {
+    const b = document.createElement('button');
+    b.className = 'outfit-preset' + (matched === p.id ? ' active' : '');
+    b.textContent = `${p.icon} ${p.name}`;
+    b.addEventListener('click', () => {
+      outfits[outfitPlayer] = { ...p.parts };
+      saveOutfit(outfitPlayer);
+      applyOutfitToPlayer(outfitPlayer);
+      refreshOutfitUI();
+      audio.ensure();
+      audio.tick();
+    });
+    presetRow.appendChild(b);
+  }
+  // 部位页签
+  const catRow = $('outfit-cats');
+  catRow.innerHTML = '';
+  for (const slot of OUTFIT_SLOTS) {
+    const b = document.createElement('button');
+    b.className = 'outfit-cat' + (outfitCat === slot.key ? ' active' : '');
+    b.textContent = `${slot.icon} ${slot.name}`;
+    b.addEventListener('click', () => { outfitCat = slot.key; refreshOutfitUI(); audio.ensure(); audio.tick(); });
+    catRow.appendChild(b);
+  }
+  // 当前部位部件（含「无」）
+  const cur = outfits[outfitPlayer];
+  const itemRow = $('outfit-items');
+  itemRow.innerHTML = '';
+  const none = document.createElement('button');
+  none.className = 'outfit-item' + (!cur[outfitCat] ? ' active' : '');
+  none.innerHTML = `<span class="oi">🚫</span><span>无</span>`;
+  none.addEventListener('click', () => setOutfitPart(outfitPlayer, outfitCat, null));
+  itemRow.appendChild(none);
+  for (const part of OUTFIT_PARTS[outfitCat]) {
+    const b = document.createElement('button');
+    b.className = 'outfit-item' + (cur[outfitCat] === part.id ? ' active' : '');
+    b.innerHTML = `<span class="oi">${part.icon}</span><span>${part.name}</span>`;
+    b.addEventListener('click', () => setOutfitPart(outfitPlayer, outfitCat, part.id));
+    itemRow.appendChild(b);
+  }
+  $('outfit-desc').textContent = outfitDescText(outfitPlayer);
+}
+function openOutfitScreen() {
+  outfitOpen = true;
+  dom.screenStart.classList.add('hidden');
+  $('screen-outfit').classList.remove('hidden');
+  document.body.classList.add('style-preview');
+  refreshOutfitUI();
+}
+function closeOutfitScreen() {
+  outfitOpen = false;
+  $('screen-outfit').classList.add('hidden');
+  document.body.classList.remove('style-preview');
+  if (GAME.state === 'menu') dom.screenStart.classList.remove('hidden');
+}
+$('btn-outfit-menu').addEventListener('click', () => { audio.ensure(); audio.tick(); openOutfitScreen(); });
+$('btn-outfit-close').addEventListener('click', () => { audio.ensure(); audio.tick(); closeOutfitScreen(); });
 
 // 按钮
 $('btn-start').addEventListener('click', () => { enterFullscreen().then(refreshFullscreenUI); startGame(); });
@@ -2669,6 +2806,7 @@ function updatePlaying(dt) {
   }
 
   // --- 拔起飞行动画 ---
+  harvest.update(dt); // 收获筐：萝卜 pop-in 弹性 + 整筐放大回落
   for (let i = flyAnimations.length - 1; i >= 0; i--) {
     const f = flyAnimations[i];
     f.t += dt;
@@ -2764,7 +2902,14 @@ function animate() {
   // --- 相机 ---
   const bp = (previewBunny || bunny).group.position;
   if (GAME.state === 'menu') {
-    if (stylePreviewT > 0) {
+    if (outfitOpen) {
+      // 配装试衣：相机聚焦当前选中玩家的兔子，视线压低把兔子放到画面上半（卡片置底）
+      const bp = bunnyPool[outfitPlayer].group.position;
+      camTarget.set(bp.x + 1.9, 2.6, bp.z + 3.3);
+      camera.position.lerp(camTarget, 0.08);
+      camLook.lerp(new THREE.Vector3(bp.x, 0.45, bp.z), 0.1);
+      camera.lookAt(camLook);
+    } else if (stylePreviewT > 0) {
       // 换形象预览：相机推近兔子，2 秒后回到环绕
       stylePreviewT -= dt;
       camTarget.set(bp.x + 2.4, 1.9, bp.z + 3.2);
@@ -2839,6 +2984,7 @@ animate();
 
 // 调试钩子（自动化测试用）
 window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, startGame, gameOver, camera, scene, THREE, fx,
+  harvest, outfits, succeedPull, attachedCostume: attachedParts,
   get PULL() { return players[0].pull; },
   setPMode: m => { pMode = m; resetPlayers(); refreshPUI(); },
   setPCount: n => { if ([2, 3, 4].includes(n)) { pCount = n; localStorage.setItem('bunnyRadishPCount', String(n)); resetPlayers(); refreshPUI(); } },
@@ -2851,6 +2997,7 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
     bunnyStyles[0] = k;
     localStorage.setItem('bunnyRadishStyle1', k);
     bunnyPool[0].setStyle(k);
+    applyCostume(bunnyPool[0], outfits[0]); // setStyle 重建 rig 后重新挂配装
     if (players[0]) players[0].style = k;
     lastStyleKey = k;
     refreshStyleUI();

@@ -217,6 +217,7 @@
           <p class="diff-desc" id="diff-desc"></p>
         </div>
         <button id="btn-start" class="btn-big">开始游戏 🥕</button>
+        <button id="btn-outfit-menu" class="btn-ghost">🎽 配装</button>
         <p class="tip" id="best-line"></p>
         </div>
         </div>
@@ -284,6 +285,7 @@
           <div class="stat"><div class="stat-num" id="over-score">0</div><div class="stat-label">得分</div></div>
           <div class="stat"><div class="stat-num" id="over-count">0</div><div class="stat-label">收成数</div></div>
           <div class="stat"><div class="stat-num" id="over-combo">0</div><div class="stat-label">最高连击</div></div>
+          <div class="stat"><div class="stat-num" id="over-harvest">0</div><div class="stat-label">入库收获</div></div>
         </div>
         <div id="over-stars"><span>★</span><span>★</span><span>★</span></div>
         <p id="over-rank" class="rank"></p>
@@ -291,6 +293,23 @@
         <button id="btn-retry" class="btn-big">再来一局 🔄</button>
         <button id="btn-fs-over" class="fs-btn-text">⛶ 全屏游玩</button>
         <button id="btn-menu" class="btn-ghost">返回主菜单</button>
+      </div>
+    </div>
+
+    <!-- 配装界面：头部/手持/背部/衣服 自由组合 + 预设套装 -->
+    <div id="screen-outfit" class="screen hidden">
+      <div class="card outfit-card">
+        <div class="outfit-head">
+          <h1>🎽 配装</h1>
+          <button id="btn-outfit-close" class="btn-ghost">返回</button>
+        </div>
+        <div class="outfit-players" id="outfit-players"></div>
+        <div class="outfit-sec-label">预设套装</div>
+        <div class="outfit-presets" id="outfit-presets"></div>
+        <div class="outfit-sec-label">部位部件</div>
+        <div class="outfit-cats" id="outfit-cats"></div>
+        <div class="outfit-items" id="outfit-items"></div>
+        <p class="tip" id="outfit-desc">自由组合各部位部件，或点预设套装一键穿好整身</p>
       </div>
     </div>
 

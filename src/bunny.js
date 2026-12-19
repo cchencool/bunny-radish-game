@@ -307,6 +307,7 @@ export function createBunny(initStyle) {
   const api = {
     group, animate, faceDirection, state, setStyle,
     setTint,
+    get rigParts() { return P; },
     get styleKey() { return P.st.name; },
     get tint() { return curTint; },
   };
