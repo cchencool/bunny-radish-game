@@ -198,6 +198,26 @@ export function createRadish(x, z) {
 
   group.add(plant);
 
+  // 保护伞罩：雨伞道具生效时罩在所有萝卜头顶，体现「保护萝卜」
+  const umb = new THREE.Group();
+  const canopy = new THREE.Mesh(
+    new THREE.SphereGeometry(0.62 * s, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+    toonMat(0xff8fab)
+  );
+  canopy.position.y = 1.15 * s;
+  canopy.castShadow = true;
+  addOutline(canopy, 0.02);
+  umb.add(canopy);
+  const umbRib = new THREE.Mesh(new THREE.TorusGeometry(0.62 * s, 0.015 * s, 6, 20), toonMat(0xffffff));
+  umbRib.rotation.x = Math.PI / 2;
+  umbRib.position.y = 1.15 * s;
+  umb.add(umbRib);
+  const umbTip = new THREE.Mesh(new THREE.SphereGeometry(0.05 * s, 8, 6), toonMat(0xffd43b));
+  umbTip.position.y = 1.15 * s + 0.6 * s;
+  umb.add(umbTip);
+  umb.visible = false;
+  group.add(umb);
+
   const data = {
     id: radishId++,
     typeKey,
@@ -206,6 +226,7 @@ export function createRadish(x, z) {
     plant,
     leaves,
     mark,
+    umbrella: umb,
     x, z,
     growth: Math.random() * 0.85, // 零散起始，避免同步成熟
     growMult: 0.65 + Math.random() * 0.7, // 个体生长速度差异

@@ -47,6 +47,26 @@ export function createMoleManager(scene) {
     scene.add(s);
     return s;
   }
+
+  // 「沉重」汗滴标记：沙漏生效时鼹鼠头顶冒汗、蹲矮，体现被拖慢
+  const heavyTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d');
+    x.font = '900 46px sans-serif';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('💦', 32, 34);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  function makeHeavySprite() {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: heavyTex, transparent: true, depthTest: false }));
+    s.scale.set(0.6, 0.6, 1);
+    s.renderOrder = 997;
+    s.position.set(0.28, 1.05, 0);
+    s.visible = false;
+    return s;
+  }
   function removeMarker(m) {
     if (m.marker) { scene.remove(m.marker); m.marker = null; }
   }
@@ -210,6 +230,8 @@ export function createMoleManager(scene) {
     const mesh = buildMoleMesh();
     mesh.position.set(burrow.x, -1.0, burrow.z); // 埋在地下
     scene.add(mesh);
+    const heavySprite = makeHeavySprite();
+    mesh.add(heavySprite);
 
     const mole = {
       mesh,
@@ -219,6 +241,8 @@ export function createMoleManager(scene) {
       target: null,
       carry: null, // 偷到的萝卜 mesh
       speed: 2.2 + Math.random() * 0.8,
+      heavy: false, // 沙漏「沉重」效果
+      heavySprite,
     };
     moles.push(mole);
     return mole;
@@ -230,6 +254,9 @@ export function createMoleManager(scene) {
     for (let i = moles.length - 1; i >= 0; i--) {
       const m = moles[i];
       m.t += dt;
+      // 「沉重」状态：蹲矮 + 头顶汗滴（沙漏拖慢时生效）
+      if (m.heavySprite) m.heavySprite.visible = !!m.heavy;
+      m.mesh.scale.y = m.heavy ? 0.82 : 1;
       const pos = m.mesh.position;
 
       if (m.state === 'telegraph') {
@@ -389,6 +416,9 @@ export function createMoleManager(scene) {
     for (const b of burrows) { b.mound.position.set(b.x, 0.1, b.z); b.hole.scale.set(1, 1, 1); }
   }
 
-  return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, moles,
+  // 沙漏「沉重」：所有鼹鼠蹲矮+冒汗（与 update 的减速联动）
+  function setHeavyAll(v) { for (const m of moles) m.heavy = !!v; }
+
+  return { update, spawnMole, scareMole, clear, setMax, setPullTimeMult, setHeavyAll, moles,
     burrows, setPlugged, isPlugged, openBurrowCount, pluggedCount };
 }

@@ -2,8 +2,8 @@
 import * as THREE from 'three';
 import { toonMat, addOutline } from './theme.js';
 
-const BASKET_X = 18;
-const BASKET_Z = 2.5;
+const BASKET_X = 0; // 北方围栏外（-z 为北）
+const BASKET_Z = -15;
 const MAX_PILE = 99; // 视觉上限（超过不再新增模型，计数继续累计）
 
 // 迷你作物模型：按品种简化（萝卜球 / 胡萝卜锥 / 卷心菜球），堆进筐里

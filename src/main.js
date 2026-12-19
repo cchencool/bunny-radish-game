@@ -589,7 +589,22 @@ function finishJoyconProfile(prof) {
   return prof;
 }
 
+// 游戏内按钮不再控制移动，改为触发拔取：把方向键/十字键并入拔取键集合。
+// 菜单确认仍只认肩键（menuConfirmBtns），避免方向键在菜单里被当成确认键。
+function mergeDirToPull(prof) {
+  prof.menuConfirmBtns = (prof.pullBtns || []).slice();
+  const btns = new Set(prof.pullBtns || []);
+  if (prof.dirMap) for (const d of prof.dirMap) btns.add(d.b);
+  if (prof.dpad) { btns.add(12); btns.add(13); btns.add(14); btns.add(15); }
+  prof.pullBtns = Array.from(btns);
+  return prof;
+}
+
 function profileFor(info, gp) {
+  return mergeDirToPull(profileForRaw(info, gp));
+}
+
+function profileForRaw(info, gp) {
   // Chrome 任天堂驱动对单只 Joy-Con 已重映射为「横持」标准布局（id 带 Vendor: 057e Product: 2007 等）：
   // 摇杆与按键都已由浏览器旋转，此时不能再自行旋转，否则方向会错。
   // 而 iOS/macOS WebKit 的 GameController.framework 标准映射（id 无任天堂产品号）不做横持重映射，
@@ -781,8 +796,8 @@ function makeSplitJoycon(pairEntry, half) {
   // 按「单只 Joy-Con 横持」映射：
   // 左半（逆时针 90°）：摇杆 x=原Y, y=-原X；方向键 12/13/14/15（物理上/下/左/右）→ 屏幕 左/右/下/上；
   // 右半（顺时针 90°）：摇杆 x=-原Y, y=原X；ABXY → 屏幕上/下/左/右（Y 上 / A 下 / B 左 / X 右）；
-  // 肩键（L/ZL、R/ZR 以及 SL/SR）用于拔萝卜，方向按钮仅用于方向控制。
-  const profile = finishJoyconProfile({
+  // 肩键（L/ZL、R/ZR 以及 SL/SR）+ 方向按钮用于拔萝卜；移动只认摇杆。
+  const profile = mergeDirToPull(finishJoyconProfile({
     axesRot: isL ? 'L' : 'R',
     pullBtns: isL ? [4, 6, 18, 19] : [5, 7, 20, 21],
     dropBtns: [isL ? 10 : 11],
@@ -817,7 +832,7 @@ function makeSplitJoycon(pairEntry, half) {
         : { confirm: [3], back: [0], up: [2], down: [1] },
     standard: true,
     splitHalf: half,
-  });
+  }));
   return {
     slot: base * 10 + (half === 'L' ? 1 : 2),
     gp: view,
@@ -1029,18 +1044,8 @@ function readGamepad(pl) {
   if (Math.abs(ax) > dz) out.x += ax;
   if (Math.abs(az) > dz) out.z += az;
   const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-  if (prof.dpad) {
-    if (b(12)) out.z -= 1;
-    if (b(13)) out.z += 1;
-    if (b(14)) out.x -= 1;
-    if (b(15)) out.x += 1;
-  }
-  if (prof.dirMap) {
-    for (const d of prof.dirMap) {
-      if (b(d.b)) { out.x += d.x; out.z += d.z; }
-    }
-  }
-  // 竖持：Joy-Con 的移动向量（摇杆 + 方向按键）整体顺时针转 90°，横持不受影响
+  // 游戏内移动只认摇杆；方向/ face 按钮不再移动，改在 profile 层并入拔取键
+  // 竖持：Joy-Con 摇杆向量整体顺时针转 90°，横持不受影响
   if (gpGrip === 'v' && entry.info.kind === 'joycon') {
     const t = out.x; out.x = -out.z; out.z = t;
   }
@@ -1498,7 +1503,8 @@ function gpMenuConfirmDown(entry) {
   const prof = entry.profile;
   const gp = entry.gp;
   const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-  return !!(prof.menuNav && prof.menuNav.confirm && prof.menuNav.confirm.some(b)) || prof.pullBtns.some(b);
+  const confirmBtns = prof.menuConfirmBtns || prof.pullBtns || [];
+  return !!(prof.menuNav && prof.menuNav.confirm && prof.menuNav.confirm.some(b)) || confirmBtns.some(b);
 }
 
 function gpMenuBackDown(entry) {
@@ -3017,10 +3023,13 @@ function updatePlaying(dt) {
       }
     }
   }
-  // 沙漏：全场鼹鼠慢动作；保护伞：鼹鼠偷不动萝卜
+  // 沙漏：全场鼹鼠慢动作+「沉重」外观；保护伞：鼹鼠偷不动萝卜 + 萝卜头顶加伞罩
   const slowMoles = players.some(pl => hasItem(pl, 'hourglass'));
+  const umbrellaActive = players.some(pl => hasItem(pl, 'umbrella'));
+  moles.setHeavyAll(slowMoles);
+  for (const rad of radishes) rad.data.umbrella.visible = umbrellaActive && rad.mesh.visible && rad.data.state !== 'pulled';
   moles.update(dt * (slowMoles ? 0.5 : 1), elapsed, radishes, handleMoleEvent, camera, playerMid(),
-    () => players.some(pl => hasItem(pl, 'umbrella')));
+    () => umbrellaActive);
   checkMoleCollision();
   }
   minimap.update({

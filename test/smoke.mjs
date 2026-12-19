@@ -1819,10 +1819,27 @@ try {
   }
   console.log('   ✓ Joy-Con 合并款虚拟拆分左右独立手柄 + 中途接入 Pro 热插拔提示 → 3 人协作、三手柄各控一名角色');
 
-  // ㉓ 合并款 Joy-Con 横持映射：方向按钮同样控方向（横持旋转）、肩键用于拔萝卜、方向键不再触发拔取
+  // ㉓ 合并款 Joy-Con 横持映射：游戏内按钮不再控制移动（仅摇杆移动）；方向键/ABXY 与肩键都触发拔取
+  await page.evaluate(() => window.__GAME__.setAutoPull(false));
   const gp23Reset = async () => {
     await page.evaluate(() => {
       const G = window.__GAME__;
+      // 直接复位所有玩家的拔取状态，避免子用例之间相互耦合
+      for (const p of G.players) {
+        const P = p.pull;
+        if (P.active) {
+          if (P.radish && P.radish.data.state === 'pulling') {
+            P.radish.data.state = 'ripe';
+            P.radish.data.pullProgress = 0;
+          }
+          P.active = false;
+          P.radish = null;
+          P.progress = 0;
+        }
+        p.autoPull = false;
+        p.bunny.state.pulling = false;
+        p.pressTimes.length = 0;
+      }
       G.players[0].bunny.group.position.set(-8, 0, -2);
       G.players[1].bunny.group.position.set(8, 0, 2);
       window.__pair.axes = [0, 0, 0, 0];
@@ -1839,56 +1856,70 @@ try {
     await page.evaluate(i => { window.__pair.buttons[i].pressed = false; }, btn);
     await sleep(70);
   };
-  const gp23Expect = [
-    { half: 'L', btn: 12, dx: -1, dz: 0, name: '左', label: '物理上' },
-    { half: 'L', btn: 13, dx: 1, dz: 0, name: '右', label: '物理下' },
-    { half: 'L', btn: 14, dx: 0, dz: 1, name: '下', label: '物理左' },
-    { half: 'L', btn: 15, dx: 0, dz: -1, name: '上', label: '物理右' },
+  // 先把所有萝卜置为未成熟：此状态下方向按钮只应「不移动」，不会误触发拔取
+  await page.evaluate(() => {
+    for (const r of window.__GAME__.radishes) { r.data.state = 'growing'; r.data.growth = 0; }
+  });
+  const gp23DirBtns = [
+    { half: 'L', btn: 12, name: '左' }, { half: 'L', btn: 13, name: '右' },
+    { half: 'L', btn: 14, name: '下' }, { half: 'L', btn: 15, name: '上' },
     // WebKit/GameController 标准映射（无任天堂产品号）：ABXY 索引为 A=0 / B=1 / X=2 / Y=3
-    { half: 'R', btn: 0, dx: 0, dz: 1, name: '下', label: 'A' },
-    { half: 'R', btn: 1, dx: -1, dz: 0, name: '左', label: 'B' },
-    { half: 'R', btn: 2, dx: 1, dz: 0, name: '右', label: 'X' },
-    { half: 'R', btn: 3, dx: 0, dz: -1, name: '上', label: 'Y' },
+    { half: 'R', btn: 0, name: '下' }, { half: 'R', btn: 1, name: '左' },
+    { half: 'R', btn: 2, name: '右' }, { half: 'R', btn: 3, name: '上' },
   ];
-  for (const t of gp23Expect) {
+  for (const t of gp23DirBtns) {
     await gp23Reset();
     const before23 = await gp23Read();
     await gp23Tap(t.btn);
     const after23 = await gp23Read();
     const pi = t.half === 'L' ? 0 : 1;
-    const oi = t.half === 'L' ? 1 : 0;
-    const ddx = after23[pi].x - before23[pi].x;
-    const ddz = after23[pi].z - before23[pi].z;
-    if (ddx * t.dx + ddz * t.dz < 0.35 || Math.hypot(ddx, ddz) < 0.35
-      || (t.dx !== 0 && Math.abs(ddz) > 0.2) || (t.dz !== 0 && Math.abs(ddx) > 0.2)) {
-      throw new Error(`Joy-Con 拆分${t.half} 半按钮 ${t.btn} 应朝屏幕${t.name}移动: ${JSON.stringify({ before23, after23, t })}`);
-    }
-    if (Math.hypot(after23[oi].x - before23[oi].x, after23[oi].z - before23[oi].z) > 0.08) {
-      throw new Error(`Joy-Con 拆分${t.half} 半按钮 ${t.btn} 不应影响另一名玩家: ${JSON.stringify({ before23, after23, t })}`);
+    if (Math.hypot(after23[pi].x - before23[pi].x, after23[pi].z - before23[pi].z) > 0.08) {
+      throw new Error(`Joy-Con 拆分${t.half} 半按钮 ${t.btn}（${t.name}）不应再移动玩家: ${JSON.stringify({ before23, after23, t })}`);
     }
   }
-  // 方向按钮不应触发拔取；肩键 4(L/ZL) → P1、肩键 5(R/ZR) → P2 拔取
-  await page.evaluate(() => {
+  // 贴近成熟萝卜时方向键应触发拔取：左半 → P1、右半 → P2
+  const gp23PrepRipe = (half) => page.evaluate((half) => {
     const G = window.__GAME__;
+    for (const r of G.radishes) { r.data.state = 'growing'; r.data.growth = 0; }
     const r = G.radishes[0];
     r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
     window.__r23 = r;
+    const pl = G.players[half === 'L' ? 0 : 1];
+    pl.bunny.group.position.set(r.data.x - 1.0, 0, r.data.z);
+    pl.bunny.group.rotation.y = Math.PI / 2;
     window.__pair.axes = [0, 0, 0, 0];
     for (const k of window.__pair.buttons) k.pressed = false;
-    G.players[0].bunny.group.position.set(r.data.x - 1.0, 0, r.data.z);
-    G.players[0].bunny.group.rotation.y = Math.PI / 2;
+  }, half);
+  await gp23PrepRipe('L');
+  await gp23Tap(12, 150);
+  const gp23PullLdir = await page.evaluate(() => {
+    const p = window.__GAME__.players[0];
+    return { active: p.pull.active, same: p.pull.radish === window.__r23, auto: p.autoPull };
   });
-  await sleep(110);
-  await gp23Tap(12, 140);
-  const gp23NoPull = await page.evaluate(() => ({ active: window.__GAME__.players[0].pull.active }));
-  if (gp23NoPull.active) throw new Error('Joy-Con 方向键不应触发拔取');
+  if (!gp23PullLdir.active || !gp23PullLdir.same || gp23PullLdir.auto) {
+    throw new Error(`Joy-Con 拆分 L 半方向键 12 应触发 P1 拔取: ${JSON.stringify(gp23PullLdir)}`);
+  }
+  await gp23Reset();
+  await gp23PrepRipe('R');
+  await gp23Tap(0, 150);
+  const gp23PullRdir = await page.evaluate(() => {
+    const p = window.__GAME__.players[1];
+    return { active: p.pull.active, same: p.pull.radish === window.__r23 };
+  });
+  if (!gp23PullRdir.active || !gp23PullRdir.same) {
+    throw new Error(`Joy-Con 拆分 R 半方向键 0 应触发 P2 拔取: ${JSON.stringify(gp23PullRdir)}`);
+  }
+  await gp23Reset();
+  // 肩键 4(L/ZL) → P1、肩键 5(R/ZR) → P2 拔取
   await page.evaluate(() => {
     const G = window.__GAME__;
     const r = window.__r23;
     r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
     G.players[0].bunny.group.position.set(r.data.x - 1.0, 0, r.data.z);
-    window.__pair.buttons[4].pressed = true;
+    G.players[0].bunny.group.rotation.y = Math.PI / 2;
   });
+  await sleep(110);
+  await page.evaluate(() => { window.__pair.buttons[4].pressed = true; });
   await sleep(150);
   const gp23PullL = await page.evaluate(() => {
     const p = window.__GAME__.players[0];
@@ -1899,13 +1930,12 @@ try {
   if (!gp23PullL.active || !gp23PullL.same || gp23PullL.auto) {
     throw new Error(`左半肩键 4（L/ZL）应触发 P1 手动拔取: ${JSON.stringify(gp23PullL)}`);
   }
-  await gp23Tap(12, 130); // 反方向键取消拔取
+  await gp23Reset();
   await page.evaluate(() => {
     const G = window.__GAME__;
     const r = window.__r23;
     r.data.state = 'ripe'; r.data.growth = 1; r.data.plant.visible = true; r.data.mark.visible = true;
     for (const k of window.__pair.buttons) k.pressed = false;
-    G.players[0].bunny.group.position.set(-8, 0, -2);
     G.players[1].bunny.group.position.set(r.data.x + 1.0, 0, r.data.z);
   });
   await sleep(110);
@@ -1920,9 +1950,8 @@ try {
   if (!gp23PullR.active || !gp23PullR.same) {
     throw new Error(`右半肩键 5（R/ZR）应触发 P2 拔取: ${JSON.stringify(gp23PullR)}`);
   }
-  await gp23Tap(1, 130); // 右半方向键 1（屏幕下）取消拔取
-  await page.evaluate(() => { for (const k of window.__pair.buttons) k.pressed = false; window.__pair.axes = [0, 0, 0, 0]; });
-  console.log('   ✓ Joy-Con 合并款横持映射：按钮 12/13/14/15 与 0/1/2/3 控制方向、肩键 4/5 拔萝卜、方向键不触发拔取');
+  await gp23Reset();
+  console.log('   ✓ Joy-Con 合并款横持映射：方向键/ABXY 不再移动、改为触发拔取；肩键 4/5 照常拔萝卜');
 
   // ㉔ 主菜单「自动开拔」选项：默认关闭；开启后正面贴近成熟萝卜自动开拔（背对不触发），长按模式自动蓄力
   await page.evaluate(() => window.__GAME__.backToMenu());
@@ -2122,9 +2151,11 @@ try {
   await tapSingle25(2); // B → 返回
   gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
   if (gp25State !== 'playing') throw new Error(`标准映射 R 的 B 键应作为菜单「返回」: ${gp25State}`);
-  // 游戏中标准单只 Joy-Con R 的 ABXY 方向仍为 Y上 / A下 / B左 / X右
+  // 游戏内按钮不再移动（仅摇杆移动）：标准单只 Joy-Con R 的 ABXY 按下去兔子不应位移
   await page.evaluate(() => {
-    window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+    const G = window.__GAME__;
+    for (const r of G.radishes) { r.data.state = 'growing'; r.data.growth = 0; }
+    G.players[0].bunny.group.position.set(-8, 0, -2);
     for (const k of window.__single25.buttons) k.pressed = false;
     window.__single25.axes = [0, 0, 0, 0];
   });
@@ -2133,32 +2164,26 @@ try {
     const p = window.__GAME__.players[0].bunny.group.position;
     return { x: p.x, z: p.z };
   });
-  const gp25BtnDirs = [
-    { b: 3, dx: 0, dz: -1, name: 'Y 上' },
-    { b: 0, dx: 0, dz: 1, name: 'A 下' },
-    { b: 2, dx: -1, dz: 0, name: 'B 左' },
-    { b: 1, dx: 1, dz: 0, name: 'X 右' },
-  ];
-  for (const t of gp25BtnDirs) {
+  const gp25BtnNoMove = [3, 0, 2, 1]; // Y / A / B / X
+  for (const b of gp25BtnNoMove) {
     await page.evaluate(() => {
       window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
       for (const k of window.__single25.buttons) k.pressed = false;
     });
     await sleep(80);
     const before25 = await gp25ReadPos();
-    await page.evaluate(b => { window.__single25.buttons[b].pressed = true; }, t.b);
+    await page.evaluate(i => { window.__single25.buttons[i].pressed = true; }, b);
     await sleep(230);
-    await page.evaluate(b => { window.__single25.buttons[b].pressed = false; }, t.b);
+    await page.evaluate(i => { window.__single25.buttons[i].pressed = false; }, b);
     await sleep(70);
     const after25 = await gp25ReadPos();
-    const ddx = after25.x - before25.x, ddz = after25.z - before25.z;
-    if (ddx * t.dx + ddz * t.dz < 0.35) {
-      throw new Error(`标准映射 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before25, after25, t })}`);
+    if (Math.hypot(after25.x - before25.x, after25.z - before25.z) > 0.08) {
+      throw new Error(`标准映射 R 游戏中按钮 ${b} 不应再移动兔子: ${JSON.stringify({ before25, after25, b })}`);
     }
   }
   await page.evaluate(() => window.__GAME__.backToMenu());
   await sleep(120);
-  console.log('   ✓ 菜单导航：Joy-Con 方向键映射仅游戏中生效；L 下/R X 确认、L 上/R B 返回、L 右/R Y 上、L 左/R A 下（拆分+标准映射）');
+  console.log('   ✓ 菜单导航：L 下/R X 确认、L 上/R B 返回、L 右/R Y 上、L 左/R A 下（拆分+标准映射）；游戏内按钮不再移动');
 
   // ㉖ WebKit/GameController 标准映射（id 无任天堂产品号）：ABXY 按标签 A=0/B=1/X=2/Y=3，未做横持重映射
   // 拆分 R 与单只 R 均应为：游戏中 Y上 / A下 / B左 / X右；菜单中 X确认 / B返回 / Y上 / A下
@@ -2213,27 +2238,24 @@ try {
     const p = window.__GAME__.players[0].bunny.group.position;
     return { x: p.x, z: p.z };
   });
-  const gp26BtnDirs = [
-    { b: 3, dx: 0, dz: -1, name: 'Y 上' },
-    { b: 0, dx: 0, dz: 1, name: 'A 下' },
-    { b: 1, dx: -1, dz: 0, name: 'B 左' },
-    { b: 2, dx: 1, dz: 0, name: 'X 右' },
-  ];
-  for (const t of gp26BtnDirs) {
+  // 游戏内按钮不再移动（仅摇杆移动）：WebKit 拆分 R 的 ABXY 按下去兔子不应位移
+  const gp26BtnNoMove = [3, 0, 1, 2]; // Y / A / B / X
+  for (const b of gp26BtnNoMove) {
     await page.evaluate(() => {
-      window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+      const G = window.__GAME__;
+      for (const r of G.radishes) { r.data.state = 'growing'; r.data.growth = 0; }
+      G.players[0].bunny.group.position.set(-8, 0, -2);
       for (const k of window.__gcPair.buttons) k.pressed = false;
     });
     await sleep(80);
     const before26 = await gp26ReadPos();
-    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = true; }, t.b);
+    await page.evaluate(i => { window.__gcPair.buttons[i].pressed = true; }, b);
     await sleep(230);
-    await page.evaluate(b => { window.__gcPair.buttons[b].pressed = false; }, t.b);
+    await page.evaluate(i => { window.__gcPair.buttons[i].pressed = false; }, b);
     await sleep(70);
     const after26 = await gp26ReadPos();
-    const ddx = after26.x - before26.x, ddz = after26.z - before26.z;
-    if (ddx * t.dx + ddz * t.dz < 0.35) {
-      throw new Error(`WebKit 拆分 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before26, after26, t })}`);
+    if (Math.hypot(after26.x - before26.x, after26.z - before26.z) > 0.08) {
+      throw new Error(`WebKit 拆分 R 游戏中按钮 ${b} 不应再移动兔子: ${JSON.stringify({ before26, after26, b })}`);
     }
   }
   // 单只 WebKit 标准映射 Joy-Con (R)
@@ -2273,21 +2295,22 @@ try {
   await tapGc26S(1); // B → 返回
   gp26State = await page.evaluate(() => window.__GAME__.GAME.state);
   if (gp26State !== 'playing') throw new Error(`WebKit 单只 R 的 B 键应作为菜单「返回」: ${gp26State}`);
-  for (const t of gp26BtnDirs) {
+  for (const b of gp26BtnNoMove) {
     await page.evaluate(() => {
-      window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+      const G = window.__GAME__;
+      for (const r of G.radishes) { r.data.state = 'growing'; r.data.growth = 0; }
+      G.players[0].bunny.group.position.set(-8, 0, -2);
       for (const k of window.__gcSingle.buttons) k.pressed = false;
     });
     await sleep(80);
     const before26 = await gp26ReadPos();
-    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = true; }, t.b);
+    await page.evaluate(i => { window.__gcSingle.buttons[i].pressed = true; }, b);
     await sleep(230);
-    await page.evaluate(b => { window.__gcSingle.buttons[b].pressed = false; }, t.b);
+    await page.evaluate(i => { window.__gcSingle.buttons[i].pressed = false; }, b);
     await sleep(70);
     const after26 = await gp26ReadPos();
-    const ddx = after26.x - before26.x, ddz = after26.z - before26.z;
-    if (ddx * t.dx + ddz * t.dz < 0.35) {
-      throw new Error(`WebKit 单只 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before26, after26, t })}`);
+    if (Math.hypot(after26.x - before26.x, after26.z - before26.z) > 0.08) {
+      throw new Error(`WebKit 单只 R 游戏中按钮 ${b} 不应再移动兔子: ${JSON.stringify({ before26, after26, b })}`);
     }
   }
   await page.evaluate(() => {
@@ -2295,7 +2318,7 @@ try {
     navigator.getGamepads = () => [];
   });
   await sleep(120);
-  console.log('   ✓ WebKit/GameController 标准映射：A=0/B=1/X=2/Y=3；拆分与单只 R 游戏中 Y上/A下/B左/X右、菜单 X确认/B返回/Y上/A下');
+  console.log('   ✓ WebKit/GameController 标准映射：A=0/B=1/X=2/Y=3；菜单 X确认/B返回/Y上/A下，游戏内按钮不再移动（仅摇杆移动）');
 
   // ㉗ 收获筐 + 配装：拔走的萝卜收进围栏外筐里越堆越高越大；配装页四部位自由组合 + 预设套装 + 持久化
   await page.evaluate(() => { window.__GAME__.backToMenu(); });
@@ -2426,20 +2449,21 @@ try {
     G.gpDebug.reset();
   });
   await sleep(200);
+  // 移动只认摇杆：横持推「上」(axes[1]=-1) → 屏幕 z-1；竖持整体顺转 90° → 屏幕 x+1
   const gripH = await page.evaluate(() => {
     const G = window.__GAME__;
     G.setGpGrip('h');
-    window.__jcStd.buttons[3].pressed = true;
+    window.__jcStd.axes = [0, -1];
     const d = G.moveDir(0);
-    window.__jcStd.buttons[3].pressed = false;
+    window.__jcStd.axes = [0, 0];
     return d;
   });
   const gripV = await page.evaluate(() => {
     const G = window.__GAME__;
     G.setGpGrip('v');
-    window.__jcStd.buttons[3].pressed = true;
+    window.__jcStd.axes = [0, -1];
     const d = G.moveDir(0);
-    window.__jcStd.buttons[3].pressed = false;
+    window.__jcStd.axes = [0, 0];
     return d;
   });
   if (Math.abs(gripH.z + 1) > 0.01 || Math.abs(gripV.x - 1) > 0.01) {
