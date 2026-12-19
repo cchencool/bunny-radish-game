@@ -96,7 +96,7 @@ python3 -m http.server 8788 --directory dist   # 等价的手动本地服务（�
 
 ```bash
 # 前置：本地 8788 服务在跑 dist/
-node test/smoke.mjs       # 主力回归：全玩法断言 ①-⑲（必须全绿）
+node test/smoke.mjs       # 主力回归：全玩法断言 ①-⑳（必须全绿）
 node test/mobile.mjs      # 移动端摇杆可见可拖、页面不滚动
 node test/limbs.mjs       # 四肢造型回归（4 张截图留档）
 node test/styles.mjs      # 5 版兔子形象截图
@@ -275,7 +275,7 @@ bunny-radish-game/
 │   ├── fx.js               # sprite 粒子池（泥土/星星/烟团）
 │   └── audio.js            # WebAudio 合成音效 + 五声音阶 BGM
 ├── test/
-│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（1402 行）
+│   ├── smoke.mjs           # ★ 主力回归：全玩法断言（1481 行）
 │   ├── mobile.mjs          # 移动端摇杆/不滚动断言（390×844 触屏视口）
 │   ├── limbs.mjs           # 四肢造型回归截图
 │   ├── styles.mjs          # 5 版形象截图
@@ -294,7 +294,7 @@ bunny-radish-game/
 
 ## 5. 模块详解
 
-### 5.1 [src/main.js](src/main.js) — 主编排（2356 行）
+### 5.1 [src/main.js](src/main.js) — 主编排（2437 行）
 
 整个游戏的中枢，按区域组织（行号近似）：
 
@@ -332,10 +332,10 @@ bunny-radish-game/
 - `KEYMAPS`：P1 = WASD，P2 = 方向键，P3 = TFGH，P4 = IJKL。单人模式下 WASD 与方向键都归 P1（`readMoveDir` 内分支）。
 - `HOLD_KEYS`：各玩家拔取键（空格 / Enter+NumpadEnter / R / O），hold 模式按住判定用。
 - `readMoveDir(pl)`：键盘方向 + 虚拟摇杆（仅 P1）+ 手柄三源叠加。
-- 手柄系统（每帧 `refreshGamepads()`）：`classifyGamepad(gp)` 按 `id` 识别 Joy-Con（`057e:2006` L / `057e:2007` R，单只横持）、Switch Pro（`057e:2009`）与通用手柄；`profileFor(info)` 给出摇杆旋转（L: x=ay,z=-ax；R: x=-ay,z=ax）、拔取键（Joy-Con `0-7,12-15`；Pro `0,1,4,5,6,7`；通用 `0,1,4,5`）、丢弃键（`10,11` 摇杆按下）与是否有十字键（Pro/通用 12-15）。手柄按槽位 `gp.index` 分配角色 `gpAssign[slot] = playerIdx`（-1 不控制），新接入手柄自动分到最低空闲角色位，持久化到 `bunnyRadishGpAssign`。
+- 手柄系统（每帧 `refreshGamepads()`）：`classifyGamepad(gp)` 按 `id` 识别 Joy-Con（`057e:2006` L / `057e:2007` R，单只横持）、Switch Pro（`057e:2009`）、通用手柄与 macOS 合并款 `joycon-pair`（`Joy-Con Pair` / `Joy-Con (L/R)` / combined；与独立 Joy-Con 并存时自动过滤并记入 `gpIgnoredPairs`，仅存在合并款时保留为 1 个标准手柄）；`profileFor(info)` 给出摇杆旋转（L: x=ay,z=-ax；R: x=-ay,z=ax）、拔取键（Joy-Con `0-7,12-15`；Pro/通用/合并款 `0,1,4,5,6,7`）、丢弃键（`10,11` 摇杆按下）与是否有十字键（Pro/通用/合并款 12-15）。手柄按槽位 `gp.index` 分配角色（-1 不控制），分配持久化按**设备身份** `deviceKey = kind:side:id#同id序号` 存到 `bunnyRadishGpAssign`（`{v:2, byId}`，旧版 `{slot: player}` 自动迁移，无手柄时不写回）；每帧由 byId 恢复 → 旧槽位兼容 → 最低空闲自动分配重建 `gpAssign`，实现断开重连 / index 变化 / 刷新后角色稳定。卡片底部 `gpRawText()` 输出 `#index · id · mapping · 按键/轴数` 调试行。
 - `readGamepad(pl)`：通过 `gamepadEntryFor(pl.idx)` 读取分配给该玩家的手柄；按 profile 旋转摇杆（死区 0.25），边沿触发拔取 `onPress` 并记录 `pullNow` 供 hold 模式，边沿触发丢弃。边沿状态存 `gpState`（4 份）。
 - **菜单键 ±**（buttons `8`/`9`）：`pollGpMenuButtons()` 逐手柄边沿检测 → `onGamepadMenuButton()`：连接界面步骤 2 → 回步骤 1，步骤 1 → 关闭；`playing`/`paused` 调 `togglePause()`；`over` 调 `backToMenu()`。
-- **手柄连接界面**（`#screen-gamepad`，Switch 风格两步）：`gpStep=1` 先确认每只已连接的手柄——`renderGpConfirmList()` 渲染 `#gp-confirm-list` 卡片，`refreshGamepads()` 每帧用 `gpHasInput()` 检测各手柄任意键/摇杆（不含 ±）并写入 `gpConfirmed[slot|id]`，也可点击卡片调用 `confirmGpSlot()`；全部确认后 `#btn-gp-next` 才启用并自动聚焦。`gpStep=2` 分配角色——`renderGpList()` 渲染每只手柄卡片（名称/类型徽章/角色分配按钮/实时输入），`setGpAssign()` 分配或与已占用角色互换，`resetGpAssign()` 清空重分；`updateGpPlan()` 实时预览角色分配与人数/模式变化；`#btn-gp-done` 调 `applyGpSetup()`：仅在主菜单且分配了 P2 及以上角色时自动上调 `pCount`（只增不减）并将「单人」切为 `coop`（因此 2 Joy-Con + 1 Pro 确认完成后自动进入 3 人协作）。`updateGpLive()` 每帧高亮有输入的手柄；`updateGpSummary()` 更新主菜单摘要与数量徽章（单人选模式且多手柄已分配时提示点手柄连接自动设多人）。主菜单左栏 `#btn-gp-menu` 与暂停界面 `#btn-gp-pause` 均可打开，每次打开重置 `gpConfirmed` 从步骤 1 开始。左右 Joy-Con 各自独立成卡，均可分配 P1-P4（含 P3）。
+- **手柄连接界面**（`#screen-gamepad`，Switch 风格两步）：`gpStep=1` 先确认每只已连接的手柄——`renderGpConfirmList()` 渲染 `#gp-confirm-list` 卡片（含 `.gp-raw` 调试行与 `#gp-merge-note` 合并款忽略提示），`refreshGamepads()` 每帧用 `gpHasInput()` 检测各手柄任意键/摇杆（不含 ±）并写入 `gpConfirmed[slot|id]`，也可点击卡片调用 `confirmGpSlot()`；全部确认后 `#btn-gp-next` 才启用并自动聚焦。`gpStep=2` 分配角色——`renderGpList()` 渲染每只手柄卡片（名称/类型徽章/角色分配按钮/实时输入/调试行），`setGpAssign()` 分配或与已占用角色互换并同步 `gpAssignById`，`resetGpAssign()` 清空槽位与设备身份分配后重分；`updateGpPlan()` 实时预览角色分配与人数/模式变化；`#btn-gp-done` 调 `applyGpSetup()`：仅在主菜单且分配了 P2 及以上角色时自动上调 `pCount`（只增不减）并将「单人」切为 `coop`（因此 2 Joy-Con + 1 Pro 确认完成后自动进入 3 人协作）。`updateGpLive()` 每帧高亮有输入的手柄；`updateGpSummary()` 更新主菜单摘要与数量徽章（单人选模式且多手柄已分配时提示点手柄连接自动设多人）。主菜单左栏 `#btn-gp-menu` 与暂停界面 `#btn-gp-pause` 均可打开，每次打开重置 `gpConfirmed` 从步骤 1 开始。左右 Joy-Con 各自独立成卡，均可分配 P1-P4（含 P3）。
 - **P1 手柄菜单导航**（`pollGpMenuNav(dt)`）：非 `playing` 状态时取 P1 分配的手柄（否则第一只连接的手柄）控制当前可见 screen（连接界面/暂停/结算/主菜单）。`ensureGpFocus` 套用默认焦点（步骤 1：未全确认聚焦「重新检测」，全确认后「下一步」；其他界面：开始/继续/完成/重来）；`gpMenuDir` 读摇杆（Joy-Con 横持按 L/R 旋转）或十字键方向，`moveGpFocus` 按屏幕空间方向找最近可聚焦按钮；`setGpFocus` 切换 `.gp-focus` 蓝框并滚动入视口；拔取键边沿 → `activateGpFocus()` 点击当前按钮（步骤 1 不触发按钮，仅更新边沿状态）；摇杆按下（10/11）→ `onGpBackNav()`（步骤 2 回步骤 1 / 步骤 1 用于确认手柄不返回 / 暂停继续 / 结算回主菜单）。步骤 1 全部确认后由 `gpNextArmed` 等待确认键松开，下一次按 P1 手柄确认键才进入步骤 2，避免确认最后一只手柄的按键直接跳过。`renderGpList()` 重建后按 `data-slot`/`data-player` 恢复焦点。`primeGpInputs()` 在 `startGame`/恢复游戏时把当前按住的手柄键记为已按下，避免确认键残留触发拔取/丢弃。
 - 键盘：`Space` → P1 `onPress`；`Enter/NumpadEnter` → 多人时 P2；`KeyR` → P3、`KeyO` → P4（人数够才生效）；`KeyX`/`ShiftRight`/`Numpad0`/`KeyV`/`Semicolon` → 对应玩家丢弃；`KeyP/Escape` → 暂停（连接界面打开时先关闭界面）。失焦/切后台清空按键防卡键；按钮点击后 `blur()` 防空格误触。
 
@@ -653,7 +653,7 @@ graph TD
 
 | 脚本 | 视口 | 覆盖内容 |
 | --- | --- | --- |
-| [test/smoke.mjs](test/smoke.mjs)（1402 行，主力） | 1280×800 | ① 加载与初始化 ② 菜单截图 ③ 难度/拔取方式切换 UI ④ 开始游戏 ⑤ 移动位移 ⑥ 防穿模（兔子 vs 土堆）⑦ 强制成熟→连点拔起→得分/粒子 ⑧ 拔起飞行动画 ⑨ 拔取中移动取消 ⑩ 长按蓄力（上涨/回落/蓄满）⑪ 暂停/恢复 ⑫ 结束流程 ⑬ 再来一局 ⑭ 描边网格存在性 ⑮ 鼹鼠全套（钻出/进度条/塞子堵洞与推出不变量/时钟 +8s/密度/小地图/橡皮筋回时/出洞预告/红!标记/保底钟/追夺掉落拾起/顶赃走/回洞避塞/偷取中吓跑留地 +5/先拔竞态（鼹鼠放弃空手逃）/软碰撞 ≥0.5）⑯ 2P/4P（协作对战/配件/装备格满槽拒捡/手柄 P2/塞子 P2 携带/人数与 P3·P4 键区/4 行 HUD/等权重运镜）⑰ 手柄系统（两步连接界面：按任意键逐一确认/角色分配与互换/多 Joy-Con 各控一兔与横持旋转/Pro 手柄识别与操作/+− 唤出关闭暂停菜单）⑱ 左右 Joy-Con 设 P2/P3 独立控制 + P1 手柄菜单导航（移动焦点/确认/返回/开始与继续）+ 独立全屏（manifest/按钮/开始自动全屏/状态 UI）⑲ 2 Joy-Con + Switch Pro 三手柄同连：步骤 1 三键逐一确认 → P1 手柄确认推进步骤 2 → 自动切换 3 人协作 → 三手柄各控 P1/P2/P3。末尾汇总检查全程 `pageerror` |
+| [test/smoke.mjs](test/smoke.mjs)（1402 行，主力） | 1280×800 | ① 加载与初始化 ② 菜单截图 ③ 难度/拔取方式切换 UI ④ 开始游戏 ⑤ 移动位移 ⑥ 防穿模（兔子 vs 土堆）⑦ 强制成熟→连点拔起→得分/粒子 ⑧ 拔起飞行动画 ⑨ 拔取中移动取消 ⑩ 长按蓄力（上涨/回落/蓄满）⑪ 暂停/恢复 ⑫ 结束流程 ⑬ 再来一局 ⑭ 描边网格存在性 ⑮ 鼹鼠全套（钻出/进度条/塞子堵洞与推出不变量/时钟 +8s/密度/小地图/橡皮筋回时/出洞预告/红!标记/保底钟/追夺掉落拾起/顶赃走/回洞避塞/偷取中吓跑留地 +5/先拔竞态（鼹鼠放弃空手逃）/软碰撞 ≥0.5）⑯ 2P/4P（协作对战/配件/装备格满槽拒捡/手柄 P2/塞子 P2 携带/人数与 P3·P4 键区/4 行 HUD/等权重运镜）⑰ 手柄系统（两步连接界面：按任意键逐一确认/角色分配与互换/多 Joy-Con 各控一兔与横持旋转/Pro 手柄识别与操作/+− 唤出关闭暂停菜单）⑱ 左右 Joy-Con 设 P2/P3 独立控制 + P1 手柄菜单导航（移动焦点/确认/返回/开始与继续）+ 独立全屏（manifest/按钮/开始自动全屏/状态 UI）⑲ 2 Joy-Con + Switch Pro 三手柄同连：步骤 1 三键逐一确认 → P1 手柄确认推进步骤 2 → 自动切换 3 人协作 → 三手柄各控 P1/P2/P3 ⑳ Joy-Con Pair 合并款过滤（存在独立 Joy-Con 时忽略 + 提示）与仅有合并款时保留 / index 重排后按设备身份恢复原角色 / 卡片显示 id·mapping 调试信息。末尾汇总检查全程 `pageerror` |
 | [test/mobile.mjs](test/mobile.mjs) | 390×844 触屏 | 摇杆待机可见、可拖动、页面不滚动、小地图可见 |
 | [test/limbs.mjs](test/limbs.mjs) | 900×700 | 四肢造型 4 姿态截图（idle/front/pull/top），`__FREEZE_CAM__` 冻结相机 |
 | [test/styles.mjs](test/styles.mjs) | 900×700 | 5 版兔子形象逐一截图 |
@@ -747,7 +747,7 @@ main.js 文件尾导出，测试与手工验证的唯一入口：
 | `camera` / `scene` / `THREE` / `fx` | 渲染对象直取 |
 | `PULL`（getter） | P1 当前拔取状态 |
 | `setPMode(m)` / `setPCount(n)` / `setPullMode(m)` | 切玩家模式 / 多人人数(2-4) / 拔取方式 |
-| `gpDebug.state()` / `.assign(slot, player)` / `.reset()` / `.open()` / `.close()` | 手柄系统：查询连接、角色分配、确认状态与当前步骤（`step`）/ 分配（目标占用则互换）/ 重置分配 / 开关手柄连接界面 |
+| `gpDebug.state()` / `.assign(slot, player)` / `.reset()` / `.open()` / `.close()` | 手柄系统：查询连接、角色分配、确认状态、当前步骤（`step`）、`deviceKey`/`mapping` 与被过滤合并款数（`ignoredPairs`）/ 分配（目标占用则互换）/ 重置分配 / 开关手柄连接界面 |
 | `setBunnyStyle(k)` / `getBunnyStyle()` | P1 形象切换/查询 |
 | `spawnPickup(k, x, z)` | 强制刷道具 |
 | `debugTimeBonus()` / `resetRescue()` | 回时倍率探针 / 重置保底钟旗标 |
@@ -761,7 +761,7 @@ main.js 文件尾导出，测试与手工验证的唯一入口：
 | --- | --- | --- | --- |
 | `bunnyRadishStyle1`~`bunnyRadishStyle4` | classic/chibi/overall/ribbon/scarf | ribbon/scarf/classic/chibi | P1-P4 形象 |
 | `bunnyRadishPCount` | 2/3/4 | 2 | 多人人数 |
-| `bunnyRadishGpAssign` | JSON `{slot: playerIdx}`（-1 不控制） | 自动按连接顺序 | 手柄槽位 → 角色分配 |
+| `bunnyRadishGpAssign` | JSON `{v:2, byId:{deviceKey: playerIdx}}`（-1 不控制；兼容旧版 `{slot: playerIdx}` 自动迁移） | 自动按连接顺序 | 手柄设备身份 → 角色分配（断开重连 / index 变化仍保持） |
 | `bunnyRadishPMode` | 1/coop/vs | 1 | 玩家模式 |
 | `bunnyRadishDiff` | easy/normal/hard | normal | 难度 |
 | `bunnyRadishPullMode` | mash/hold | mash | 拔取方式 |

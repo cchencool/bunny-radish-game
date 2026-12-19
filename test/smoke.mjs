@@ -1387,6 +1387,85 @@ try {
   }
   console.log('   ✓ 2 Joy-Con + Switch Pro 同连：两步确认手柄 → 自动 3 人协作 → 三手柄各控 P1/P2/P3');
 
+  // ⑳ macOS 合并款 Joy-Con Pair 过滤 / 设备身份记忆（index 变化仍恢复原角色）/ 非标 mapping 调试信息
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index, mapping = '') => ({
+      id, index, connected: true, mapping,
+      axes: [0, 0],
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false })),
+    });
+    window.__jcL = mk('057e-2006-Joy-Con (L)', 0, '');
+    window.__jcR = mk('057e-2007-Joy-Con (R)', 1, '');
+    window.__pair = mk('Joy-Con Pair', 2, 'standard');
+    window.__pro = mk('057e-2009-Pro Controller', 3, 'standard');
+    navigator.getGamepads = () => [window.__jcL, window.__jcR, window.__pair, window.__pro];
+    G.gpDebug.reset();
+  });
+  await sleep(200);
+  const gp20Filter = await page.evaluate(() => window.__GAME__.gpDebug.state());
+  if (gp20Filter.assigned.length !== 3 || gp20Filter.ignoredPairs !== 1) {
+    throw new Error(`应识别 3 只手柄并过滤 1 个 Joy-Con Pair: ${JSON.stringify(gp20Filter)}`);
+  }
+  const gp20Kinds = gp20Filter.assigned.map(e => e.kind).sort().join(',');
+  if (gp20Kinds !== 'joycon,joycon,pro') throw new Error(`过滤后手柄类型异常: ${gp20Kinds}`);
+  const gp20P = [...gp20Filter.assigned].sort((a, b) => a.slot - b.slot).map(e => e.player).join(',');
+  if (gp20P !== '0,1,2') throw new Error(`过滤合并款后应分配 P1/P2/P3: ${gp20P}`);
+  // 打开连接界面步骤 1：应显示 3 张卡片 + 合并款忽略提示 + 调试信息（index/id/mapping）
+  await page.click('#btn-gp-menu');
+  await sleep(160);
+  const gp20UI = await page.evaluate(() => ({
+    items: document.querySelectorAll('#gp-confirm-list .gp-item').length,
+    mergeShown: !document.getElementById('gp-merge-note').hidden,
+    mergeText: document.getElementById('gp-merge-note').textContent,
+    raw0: document.querySelector('#gp-confirm-list .gp-item[data-slot="0"] .gp-raw')?.textContent || '',
+  }));
+  if (gp20UI.items !== 3 || !gp20UI.mergeShown || !gp20UI.mergeText.includes('合并款')) {
+    throw new Error(`步骤 1 应显示 3 卡片并提示已忽略合并款: ${JSON.stringify(gp20UI)}`);
+  }
+  if (!gp20UI.raw0.includes('#0') || !gp20UI.raw0.includes('Joy-Con (L)') || !gp20UI.raw0.includes('mapping: 未声明')) {
+    throw new Error(`手柄卡片应显示 index/id/mapping 调试信息: ${gp20UI.raw0}`);
+  }
+  // 模拟断开重连 / 刷新页面后 index 顺序变化：同 id 设备应恢复原来的 P1/P2/P3
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.gpDebug.close();
+    const mk = (id, index, mapping = '') => ({
+      id, index, connected: true, mapping,
+      axes: [0, 0],
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false })),
+    });
+    window.__pro2 = mk('057e-2009-Pro Controller', 0, 'standard');
+    window.__jcL2 = mk('057e-2006-Joy-Con (L)', 1, '');
+    window.__jcR2 = mk('057e-2007-Joy-Con (R)', 2, '');
+    navigator.getGamepads = () => [window.__pro2, window.__jcL2, window.__jcR2, null];
+  });
+  await sleep(220);
+  const gp20Reorder = await page.evaluate(() => window.__GAME__.gpDebug.state().assigned);
+  const gp20ById = Object.fromEntries(gp20Reorder.map(e => [e.kind + (e.side || ''), e.player]));
+  if (gp20ById['pro'] !== 2 || gp20ById['joyconL'] !== 0 || gp20ById['joyconR'] !== 1) {
+    throw new Error(`index 顺序变化后应按设备身份恢复原角色: ${JSON.stringify(gp20Reorder)}`);
+  }
+  // 仅检测到 Joy-Con 合并款（无独立 Joy-Con）时保留为 1 个标准手柄
+  await page.evaluate(() => {
+    const mk = (id, index, mapping = '') => ({
+      id, index, connected: true, mapping,
+      axes: [0, 0],
+      buttons: Array.from({ length: 18 }, () => ({ pressed: false })),
+    });
+    window.__pairOnly = mk('Joy-Con Pair', 0, 'standard');
+    navigator.getGamepads = () => [window.__pairOnly, null, null, null];
+    window.__GAME__.gpDebug.reset();
+  });
+  await sleep(200);
+  const gp20PairOnly = await page.evaluate(() => window.__GAME__.gpDebug.state());
+  if (gp20PairOnly.assigned.length !== 1 || gp20PairOnly.assigned[0].kind !== 'joycon-pair'
+    || gp20PairOnly.assigned[0].player !== 0 || gp20PairOnly.ignoredPairs !== 0) {
+    throw new Error(`仅有 Joy-Con 合并款时应保留为单个手柄: ${JSON.stringify(gp20PairOnly)}`);
+  }
+  console.log('   ✓ 手柄过滤与身份记忆：忽略 Joy-Con Pair 合并款 / index 变化仍恢复角色 / 卡片显示 id·mapping 调试信息');
+
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
     errors.forEach(e => console.log('   ' + e));
