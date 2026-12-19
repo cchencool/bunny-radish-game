@@ -558,6 +558,9 @@ function profileFor(info, gp) {
         ],
         // 标准映射下单只 Joy-Con 的 8 号键是 L/R 肩键（会误触暂停），菜单键只认 9（-/+）
         menuBtns: [9],
+        // 菜单导航专用：浏览器横持重映射后的标准索引（0 下 / 1 右 / 2 左 / 3 上）；
+        // 确认：L 下 / R X（索引 1），返回：L 上 / R B（索引 2），上：L 右 / R Y（索引 3），下：L 左 / R A（索引 0）
+        menuNav: { confirm: [1], back: [2], up: [3], down: [0] },
         standard,
       };
     }
@@ -568,6 +571,12 @@ function profileFor(info, gp) {
       dropBtns: [10, 11],
       dpad: false,
       menuBtns: [8, 9],
+      // 仅菜单导航使用（游戏内方向按钮映射不作用于菜单）
+      menuNav: info.side === 'L'
+        ? { confirm: [13], back: [12], up: [15], down: [14] }
+        : info.side === 'R'
+          ? { confirm: [3], back: [0], up: [2], down: [1] }
+          : null,
       standard,
     };
   }
@@ -677,6 +686,7 @@ function makeSplitJoycon(pairEntry, half) {
     pullBtns: isL ? [4, 6, 18, 19] : [5, 7, 20, 21],
     dropBtns: [isL ? 10 : 11],
     dpad: false,
+    // 方向按钮映射仅在游戏中生效（gpMenuDir 不读取 dirMap）
     dirMap: isL
       ? [
         { b: 12, x: -1, z: 0 }, // 物理上 → 屏幕左
@@ -685,12 +695,16 @@ function makeSplitJoycon(pairEntry, half) {
         { b: 15, x: 0, z: -1 }, // 物理右 → 屏幕上
       ]
       : [
-        { b: 0, x: -1, z: 0 },  // 物理下(B) → 屏幕左
-        { b: 1, x: 0, z: 1 },   // 物理右(A) → 屏幕下
-        { b: 2, x: 0, z: -1 },  // 物理左(Y) → 屏幕上
-        { b: 3, x: 1, z: 0 },   // 物理上(X) → 屏幕右
+        { b: 0, x: -1, z: 0 },  // B → 屏幕左
+        { b: 1, x: 0, z: 1 },   // A → 屏幕下
+        { b: 2, x: 0, z: -1 },  // Y → 屏幕上
+        { b: 3, x: 1, z: 0 },   // X → 屏幕右
       ],
     menuBtns: [isL ? 8 : 9],
+    // 菜单导航专用：L 下/R X 确认，L 上/R B 返回，L 右/R Y 上，L 左/R A 下
+    menuNav: isL
+      ? { confirm: [13], back: [12], up: [15], down: [14] }
+      : { confirm: [3], back: [0], up: [2], down: [1] },
     standard: true,
     splitHalf: half,
   };
@@ -1349,16 +1363,32 @@ function moveGpFocus(root, dir) {
   if (best) setGpFocus(best);
 }
 
+function gpMenuConfirmDown(entry) {
+  const prof = entry.profile;
+  const gp = entry.gp;
+  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  return !!(prof.menuNav && prof.menuNav.confirm && prof.menuNav.confirm.some(b)) || prof.pullBtns.some(b);
+}
+
+function gpMenuBackDown(entry) {
+  const prof = entry.profile;
+  const gp = entry.gp;
+  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
+  return !!(prof.menuNav && prof.menuNav.back && prof.menuNav.back.some(b)) || prof.dropBtns.some(b);
+}
+
 function gpMenuDir(entry) {
   const prof = entry.profile;
   const gp = entry.gp;
   const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-  if (prof.dirMap) {
-    for (const d of prof.dirMap) {
-      if (!b(d.b)) continue;
-      if (Math.abs(d.x) >= Math.abs(d.z)) return d.x < 0 ? 'left' : 'right';
-      return d.z < 0 ? 'up' : 'down';
-    }
+  // Joy-Con 菜单导航：使用专用 menuNav，游戏内 dirMap 不参与菜单方向
+  if (prof.menuNav) {
+    const mn = prof.menuNav;
+    const has = k => !!(mn[k] && mn[k].some(b));
+    if (has('up')) return 'up';
+    if (has('down')) return 'down';
+    if (has('left')) return 'left';
+    if (has('right')) return 'right';
   }
   if (prof.dpad) {
     if (b(12)) return 'up';
@@ -1408,9 +1438,8 @@ function pollGpMenuNav(dt) {
     const gp = entry.gp;
     const prof = entry.profile;
     const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
-    const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-    const confirmNow = prof.pullBtns.some(b);
-    const backNow = prof.dropBtns.some(b);
+    const confirmNow = gpMenuConfirmDown(entry);
+    const backNow = gpMenuBackDown(entry);
     const confirmEdge = confirmNow && !st.confirm;
     st.confirm = confirmNow;
     st.back = backNow;
@@ -1431,9 +1460,8 @@ function pollGpMenuNav(dt) {
   const gp = entry.gp;
   const prof = entry.profile;
   const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
-  const b = i => !!(gp.buttons && gp.buttons[i] && gp.buttons[i].pressed);
-  const confirmNow = prof.pullBtns.some(b);
-  const backNow = prof.dropBtns.some(b);
+  const confirmNow = gpMenuConfirmDown(entry);
+  const backNow = gpMenuBackDown(entry);
   const confirmEdge = confirmNow && !st.confirm;
   const backEdge = backNow && !st.back;
   st.confirm = confirmNow;

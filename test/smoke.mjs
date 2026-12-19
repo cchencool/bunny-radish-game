@@ -1738,14 +1738,14 @@ try {
     await sleep(70);
   };
   const gp23Expect = [
-    { half: 'L', btn: 12, dx: -1, dz: 0, name: '左' },
-    { half: 'L', btn: 13, dx: 1, dz: 0, name: '右' },
-    { half: 'L', btn: 14, dx: 0, dz: 1, name: '下' },
-    { half: 'L', btn: 15, dx: 0, dz: -1, name: '上' },
-    { half: 'R', btn: 0, dx: -1, dz: 0, name: '左' },
-    { half: 'R', btn: 1, dx: 0, dz: 1, name: '下' },
-    { half: 'R', btn: 2, dx: 0, dz: -1, name: '上' },
-    { half: 'R', btn: 3, dx: 1, dz: 0, name: '右' },
+    { half: 'L', btn: 12, dx: -1, dz: 0, name: '左', label: '物理上' },
+    { half: 'L', btn: 13, dx: 1, dz: 0, name: '右', label: '物理下' },
+    { half: 'L', btn: 14, dx: 0, dz: 1, name: '下', label: '物理左' },
+    { half: 'L', btn: 15, dx: 0, dz: -1, name: '上', label: '物理右' },
+    { half: 'R', btn: 0, dx: -1, dz: 0, name: '左', label: 'B' },
+    { half: 'R', btn: 1, dx: 0, dz: 1, name: '下', label: 'A' },
+    { half: 'R', btn: 2, dx: 0, dz: -1, name: '上', label: 'Y' },
+    { half: 'R', btn: 3, dx: 1, dz: 0, name: '右', label: 'X' },
   ];
   for (const t of gp23Expect) {
     await gp23Reset();
@@ -1911,9 +1911,151 @@ try {
     window.__GAME__.backToMenu();
     window.__GAME__.setPullMode('mash');
     window.__GAME__.setAutoPull(false);
+    localStorage.removeItem('bunnyRadishAutoPull');
   });
   await sleep(120);
   console.log('   ✓ 自动开拔选项：默认关闭 / 开启记忆 / 正面贴近自动开拔并完成 / 背对不触发 / 长按模式自动蓄力');
+
+  // ㉕ 菜单导航：Joy-Con 方向键映射仅游戏中生效；菜单中 L 下 / R X 确认、L 上 / R B 返回、L 右 / R Y 上、L 左 / R A 下
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    const mk = (id, index) => ({
+      id, index, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 22 }, () => ({ pressed: false })),
+    });
+    window.__pairMenu = mk('Joy-Con L+R (STANDARD GAMEPAD Vendor: 057e Product: 200e)', 0);
+    navigator.getGamepads = () => [window.__pairMenu];
+    G.gpDebug.reset();
+  });
+  await sleep(190);
+  const tapPair25 = async (btn, hold = 100) => {
+    await page.evaluate(b => { window.__pairMenu.buttons[b].pressed = true; }, btn);
+    await sleep(hold);
+    await page.evaluate(b => { window.__pairMenu.buttons[b].pressed = false; }, btn);
+    await sleep(120);
+  };
+  const openPause25 = async () => {
+    await page.keyboard.press('Escape');
+    await sleep(220);
+  };
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  // 左 Joy-Con（默认 P1）：L 左(14)=下、L 右(15)=上、L 下(13)=确认、L 上(12)=返回
+  await openPause25();
+  let gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-resume') throw new Error(`暂停菜单默认应聚焦继续: ${gp25Focus}`);
+  await tapPair25(14); // L 左 → 菜单下
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-gp-pause') throw new Error(`L 左按键应作为菜单「下」移到手柄连接: ${gp25Focus}`);
+  await tapPair25(15); // L 右 → 菜单上
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-resume') throw new Error(`L 右按键应作为菜单「上」回到继续: ${gp25Focus}`);
+  await tapPair25(12); // L 上 → 返回（暂停界面返回=继续游戏）
+  let gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`L 上按键应作为菜单「返回」恢复游戏: ${gp25State}`);
+  await openPause25();
+  await tapPair25(13); // L 下 → 确认（聚焦继续）
+  gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`L 下按键应作为菜单「确认」恢复游戏: ${gp25State}`);
+  // 将右 Joy-Con 换给 P1：R A(1)=下、R Y(2)=上、R X(3)=确认、R B(0)=返回
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    const r = G.gpDebug.state().assigned.find(e => e.side === 'R');
+    G.gpDebug.assign(r.slot, 0);
+  });
+  await sleep(120);
+  await openPause25();
+  await tapPair25(1); // R A → 菜单下
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-gp-pause') throw new Error(`R A 按键应作为菜单「下」移到手柄连接: ${gp25Focus}`);
+  await tapPair25(2); // R Y → 菜单上
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-resume') throw new Error(`R Y 按键应作为菜单「上」回到继续: ${gp25Focus}`);
+  await tapPair25(3); // R X → 确认
+  gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`R X 按键应作为菜单「确认」恢复游戏: ${gp25State}`);
+  await openPause25();
+  await tapPair25(0); // R B → 返回
+  gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`R B 按键应作为菜单「返回」恢复游戏: ${gp25State}`);
+  // 标准映射单只 Joy-Con R：浏览器横持重映射后索引 1=X 确认、2=B 返回、3=Y 上、0=A 下
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.backToMenu();
+    window.__single25 = {
+      id: 'Joy-Con (R) (STANDARD GAMEPAD Vendor: 057e Product: 2007)', index: 0, connected: true, mapping: 'standard',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 22 }, () => ({ pressed: false })),
+    };
+    navigator.getGamepads = () => [window.__single25];
+    G.gpDebug.reset();
+  });
+  await sleep(180);
+  await page.click('.p-btn[data-p="1"]');
+  await sleep(90);
+  await page.click('#btn-start');
+  await sleep(300);
+  const tapSingle25 = async (btn) => {
+    await page.evaluate(b => { window.__single25.buttons[b].pressed = true; }, btn);
+    await sleep(100);
+    await page.evaluate(b => { window.__single25.buttons[b].pressed = false; }, btn);
+    await sleep(120);
+  };
+  await openPause25();
+  await tapSingle25(0); // 标准 R：A → 下
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-gp-pause') throw new Error(`标准映射 R 的 A 键应作为菜单「下」: ${gp25Focus}`);
+  await tapSingle25(3); // Y → 上
+  gp25Focus = await page.evaluate(() => document.querySelector('.gp-focus')?.id || '');
+  if (gp25Focus !== 'btn-resume') throw new Error(`标准映射 R 的 Y 键应作为菜单「上」: ${gp25Focus}`);
+  await tapSingle25(1); // X → 确认
+  gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`标准映射 R 的 X 键应作为菜单「确认」: ${gp25State}`);
+  await openPause25();
+  await tapSingle25(2); // B → 返回
+  gp25State = await page.evaluate(() => window.__GAME__.GAME.state);
+  if (gp25State !== 'playing') throw new Error(`标准映射 R 的 B 键应作为菜单「返回」: ${gp25State}`);
+  // 游戏中标准单只 Joy-Con R 的 ABXY 方向仍为 Y上 / A下 / B左 / X右
+  await page.evaluate(() => {
+    window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+    for (const k of window.__single25.buttons) k.pressed = false;
+    window.__single25.axes = [0, 0, 0, 0];
+  });
+  await sleep(90);
+  const gp25ReadPos = () => page.evaluate(() => {
+    const p = window.__GAME__.players[0].bunny.group.position;
+    return { x: p.x, z: p.z };
+  });
+  const gp25BtnDirs = [
+    { b: 3, dx: 0, dz: -1, name: 'Y 上' },
+    { b: 0, dx: 0, dz: 1, name: 'A 下' },
+    { b: 2, dx: -1, dz: 0, name: 'B 左' },
+    { b: 1, dx: 1, dz: 0, name: 'X 右' },
+  ];
+  for (const t of gp25BtnDirs) {
+    await page.evaluate(() => {
+      window.__GAME__.players[0].bunny.group.position.set(-8, 0, -2);
+      for (const k of window.__single25.buttons) k.pressed = false;
+    });
+    await sleep(80);
+    const before25 = await gp25ReadPos();
+    await page.evaluate(b => { window.__single25.buttons[b].pressed = true; }, t.b);
+    await sleep(230);
+    await page.evaluate(b => { window.__single25.buttons[b].pressed = false; }, t.b);
+    await sleep(70);
+    const after25 = await gp25ReadPos();
+    const ddx = after25.x - before25.x, ddz = after25.z - before25.z;
+    if (ddx * t.dx + ddz * t.dz < 0.35) {
+      throw new Error(`标准映射 R 游戏中 ${t.name} 移动方向错误: ${JSON.stringify({ before25, after25, t })}`);
+    }
+  }
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(120);
+  console.log('   ✓ 菜单导航：Joy-Con 方向键映射仅游戏中生效；L 下/R X 确认、L 上/R B 返回、L 右/R Y 上、L 左/R A 下（拆分+标准映射）');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');
