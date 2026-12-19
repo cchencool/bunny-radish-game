@@ -1504,9 +1504,21 @@ function onGpBackNav() {
   if (GAME.state === 'over') backToMenu();
 }
 
+// 游戏进行中同步菜单导航边沿状态：切回菜单/暂停时不会因为上一轮残留状态吞掉第一次按键
+function primeGpNavStates() {
+  for (const entry of gpEntries) {
+    const st = gpNavState[entry.slot] || (gpNavState[entry.slot] = { confirm: false, back: false, dir: '', timer: 0 });
+    st.confirm = gpMenuConfirmDown(entry);
+    st.back = gpMenuBackDown(entry);
+    st.dir = gpMenuDir(entry);
+    st.timer = 0.14;
+  }
+}
+
 function pollGpMenuNav(dt) {
   if (GAME.state === 'playing') {
     if (gpFocus) setGpFocus(null);
+    primeGpNavStates();
     return;
   }
   if (gpScreenOpen && gpStep === 1) {
@@ -1554,10 +1566,11 @@ function pollGpMenuNav(dt) {
     if (backEdge) { st.dir = ''; doBack = true; }
     const dir = gpMenuDir(entry);
     if (dir) {
-      if (dir !== st.dir) { st.dir = dir; st.timer = 0.36; if (!dirIntent) dirIntent = dir; }
+      // 方向键按住连发：缩短首次等待与重复间隔，Joy-Con 按键菜单移动更跟手
+      if (dir !== st.dir) { st.dir = dir; st.timer = 0.14; if (!dirIntent) dirIntent = dir; }
       else {
         st.timer -= dt;
-        if (st.timer <= 0) { st.timer = 0.13; if (!dirIntent) dirIntent = dir; }
+        if (st.timer <= 0) { st.timer = 0.065; if (!dirIntent) dirIntent = dir; }
       }
     } else {
       st.dir = '';
