@@ -326,17 +326,56 @@ const CLOTHES_PARTS = [
     id: 'cape', name: '红斗篷', icon: '🦸',
     build() {
       const g = new THREE.Group();
-      const cape = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.62, 1.0, 12, 1, true),
-        toonMat(0xd8342c, { side: THREE.DoubleSide })
-      );
-      cape.position.set(0, 0.6, -0.16);
-      cape.rotation.x = 0.28;
+      // 参数化后抱斗篷：前开口的弧面（两侧各留 ~62° 开口给手臂），
+      // 顶边后高前低（绕开头颅），每高度半径 = 身体/尾巴/脚的最坏包络 + 安全间隙，
+      // 任何动画极值（身体挤压、尾巴摆动、拔取前倾）与任何头型下都不穿模
+      const ZC = -0.16;                 // 斗篷轴相对身体中心后移
+      const PSI = 0.345 * Math.PI;      // 前开口半角 ≈62°
+      const SEGA = 22, SEGY = 16;
+      // 半径包络表 [y, r]：身体椭球（按挤压档位分别取最坏）侧/后距离 + 尾巴(0.34-0.76) + 间隙
+      const PROF = [
+        [1.04, 0.47], [0.95, 0.55], [0.85, 0.62], [0.76, 0.67], [0.62, 0.70],
+        [0.45, 0.70], [0.36, 0.67], [0.26, 0.57], [0.15, 0.49], [0.05, 0.45],
+      ];
+      const profR = y => {
+        if (y >= PROF[0][0]) return PROF[0][1];
+        for (let i = 0; i < PROF.length - 1; i++) {
+          const [y0, r0] = PROF[i], [y1, r1] = PROF[i + 1];
+          if (y <= y0 && y >= y1) return r0 + (r1 - r0) * (y0 - y) / (y0 - y1);
+        }
+        return PROF[PROF.length - 1][1];
+      };
+      const pos = [], idx = [];
+      const ARC = Math.PI * 2 - PSI * 2;
+      for (let i = 0; i <= SEGA; i++) {
+        const th = PSI + (i / SEGA) * ARC;      // θ=0 为正前方，π 为正后方
+        const f = i / SEGA;                     // 0 前右缘 → 0.5 正后 → 1 前左缘
+        const yTop = 0.88 + 0.16 * Math.sin(f * Math.PI); // 顶边：前缘低(避开大头)、脑后高
+        for (let j = 0; j <= SEGY; j++) {
+          const t = j / SEGY;
+          const y = yTop + (0.05 - yTop) * t;
+          const r = profR(y);
+          // 下摆向后飘（t² 渐增），脱离「圆袋子」 silhouette，且只增不减安全间隙
+          pos.push(r * Math.sin(th), y, ZC + r * Math.cos(th) - 0.12 * t * t);
+        }
+      }
+      for (let i = 0; i < SEGA; i++) {
+        for (let j = 0; j < SEGY; j++) {
+          const a = i * (SEGY + 1) + j, b = a + SEGY + 1;
+          idx.push(a, a + 1, b, b, a + 1, b + 1); // 绕序保证法线朝外（描边壳有效）
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const cape = new THREE.Mesh(geo, toonMat(0xd8342c, { side: THREE.DoubleSide }));
       cape.castShadow = true;
       addOutline(cape, 0.015);
       g.add(cape);
-      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), toonMat(0xffd43b));
-      clasp.position.set(0, 1.0, -0.12);
+      // 领扣：脑后斗篷面上（正面被身体挡住，背面可见）
+      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), toonMat(0xffd43b));
+      clasp.position.set(0, 1.0, ZC - profR(1.0) - 0.02);
       g.add(clasp);
       return g;
     },

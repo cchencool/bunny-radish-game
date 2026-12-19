@@ -2347,6 +2347,20 @@ try {
   if (harvestAfter.count !== harvestBefore + 3 || harvestAfter.pile !== 3 || harvestAfter.scale <= 1) {
     throw new Error(`收获筐应收下拔走的萝卜并整筐放大: ${JSON.stringify({ harvestBefore, harvestAfter })}`);
   }
+  // 菜堆满（32 个金字塔槽位）触发卡车运走：篮子清空但计数保留，随后重新累积
+  const truckRes = await page.evaluate(async () => {
+    const h = window.__GAME__.harvest;
+    const type = window.__GAME__.radishes[0].data.type;
+    const before = h.count;
+    for (let i = 0; i < 33; i++) h.add(type);
+    const full = h.pileCount;
+    await new Promise(r => setTimeout(r, 9000));
+    return { before, full, after: h.count, pile: h.pileCount, phase: h.truckPhase };
+  });
+  if (truckRes.full < 32 || truckRes.after !== truckRes.before + 33
+    || truckRes.pile !== 0 || truckRes.phase !== 'idle') {
+    throw new Error(`卡车运走菜堆异常: ${JSON.stringify(truckRes)}`);
+  }
   await page.evaluate(() => { window.__GAME__.backToMenu(); });
   await sleep(150);
   await page.click('#btn-outfit-menu');
@@ -2398,7 +2412,81 @@ try {
   if (reloadedOutfit.head !== 'strawhat' || reloadedOutfit.hand !== 'wand') {
     throw new Error(`刷新后配装应恢复: ${JSON.stringify(reloadedOutfit)}`);
   }
-  console.log('   ✓ 收获筐与配装：萝卜入筐越堆越高越大；头部/手持/背部/衣服自由组合 + 5 预设套装 + 刷新恢复');
+  // 斗篷防穿模：经典体型下穿红斗篷，斗篷全部顶点须落在身体(3 挤压档)/尾巴(3 摆位)/5 种头型/
+  // 手臂(5 摆角)/脚掌(3 腿角)的最坏包络之外（rig 局部空间静态判定，覆盖所有动画极值）
+  const capeClip = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const bunny = G.bunny;
+    G.setBunnyStyle('classic');
+    const prev = { ...G.outfits[0] };
+    G.outfits[0] = { head: null, hand: null, back: null, clothes: 'cape' };
+    G.refreshCostume(0);
+    const verts = [];
+    for (const g of G.attachedCostume(bunny)) {
+      g.traverse(o => {
+        if (!o.isMesh) return;
+        o.updateMatrix();
+        const pos = o.geometry.attributes.position;
+        const v = new G.THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(o.matrix);
+          verts.push([v.x, v.y, v.z]);
+        }
+      });
+    }
+    const out = { n: verts.length, body: 9, tail: 9, head: 9, arm: 9, foot: 9 };
+    const segDist = (p, a, b) => {
+      const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / (abx * abx + aby * aby + abz * abz)));
+      return Math.hypot(p[0] - a[0] - abx * t, p[1] - a[1] - aby * t, p[2] - a[2] - abz * t);
+    };
+    for (const v of verts) {
+      // 身体椭球：挤压三档各取真实半径（宽/高/纵深不共存，逐档判定）
+      for (const sq of [0.94, 1.0, 1.06]) {
+        const rx = 0.55 * (2 - sq), ry = 0.55 * 1.05 * sq, rz = 0.55 * (1.15 * (2 - sq) * 0.98 + 0.02);
+        const q = (v[0] / rx) ** 2 + ((v[1] - 0.62) / ry) ** 2 + (v[2] / rz) ** 2;
+        out.body = Math.min(out.body, q - 1);
+      }
+      // 尾巴球（上下摆动三档）
+      for (const ty of [0.5, 0.55, 0.6]) {
+        out.tail = Math.min(out.tail, Math.hypot(v[0], v[1] - ty, v[2] + 0.62) - 0.16);
+      }
+      // 5 种头型球（Q版头最大）
+      for (const hs of [1.0, 1.3, 1.15, 1.18, 1.12]) {
+        const hy = 1.28 - (hs - 1) * 0.9, r = 0.42 * hs;
+        out.head = Math.min(out.head, Math.hypot(v[0], v[1] - hy, v[2] - 0.28 * hs) - r);
+      }
+      // 手臂胶囊：肩→爪线段（待机摆动/拔取前伸共 5 档）
+      for (const al of [-0.39, -0.55, -0.71, -1.2, -1.91]) {
+        for (const side of [-1, 1]) {
+          const a = [side * 0.45, 0.8, 0.16];
+          const b = [side * 0.45, 0.8 - 0.545 * Math.cos(al), 0.16 - 0.545 * Math.sin(al)];
+          out.arm = Math.min(out.arm, segDist(v, a, b) - 0.095);
+        }
+      }
+      // 脚掌椭球随腿摆动（0/后蹬/前摆三档）
+      for (const al of [0, 0.3, -0.45]) {
+        for (const side of [-1, 1]) {
+          const cy = 0.5 + (-0.38 * Math.cos(al) - 0.16 * Math.sin(al));
+          const cz = -0.05 + (-0.38 * Math.sin(al) + 0.16 * Math.cos(al));
+          const dy = v[1] - cy, dz = v[2] - cz, dx = v[0] - side * 0.3;
+          // 逆变换回脚掌局部系（绕 x 转 -al）
+          const ly = dy * Math.cos(al) + dz * Math.sin(al);
+          const lz = -dy * Math.sin(al) + dz * Math.cos(al);
+          const q = (dx / 0.115) ** 2 + (ly / 0.08) ** 2 + (lz / 0.272) ** 2;
+          out.foot = Math.min(out.foot, q - 1);
+        }
+      }
+    }
+    G.outfits[0] = prev;
+    G.refreshCostume(0);
+    return out;
+  });
+  if (capeClip.n < 300 || capeClip.body < -0.004 || capeClip.tail < -0.004
+    || capeClip.head < -0.004 || capeClip.arm < -0.004 || capeClip.foot < -0.004) {
+    throw new Error(`红斗篷穿模: ${JSON.stringify(capeClip)}`);
+  }
+  console.log('   ✓ 收获筐与配装：萝卜入筐越堆越高越大；头部/手持/背部/衣服自由组合 + 5 预设套装 + 刷新恢复；红斗篷全姿态防穿模');
 
   // ㉘ 玩法模式 / Joy-Con 握持 / 肩键拔取：持续不倒计时道具不消失；练习单萝卜单框搬移；竖持旋转方向；四肩键可拔
   await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('endless'); G.startGame(); });
@@ -2437,6 +2525,41 @@ try {
   if (emptyGap.ms > 3000 || emptyGap.left === 0) {
     throw new Error(`场上空了应 3s 内刷出新道具: ${JSON.stringify(emptyGap)}`);
   }
+  // 道具丰度三档：默认正常（磁铁 1/11）；多=装备类加权且磁铁减刷（2/16≈12.5%）；少=同屏最多 3
+  const richRes = await page.evaluate(() => {
+    const G = window.__GAME__;
+    const sNorm = { ...G.pickups.settings };
+    G.setItemRich('high');
+    const sHigh = { ...G.pickups.settings };
+    G.setItemRich('low');
+    const sLow = { ...G.pickups.settings };
+    G.setItemRich('normal');
+    return { sNorm, sHigh, sLow, rich: G.getItemRich() };
+  });
+  if (richRes.sNorm.rich !== 'normal' || richRes.sNorm.cap !== 4 || richRes.sNorm.pool !== 11 || richRes.sNorm.magnets !== 1 || richRes.sNorm.expire !== false) {
+    throw new Error(`丰度默认档异常: ${JSON.stringify(richRes.sNorm)}`);
+  }
+  if (richRes.sHigh.rich !== 'high' || richRes.sHigh.magnets !== 2 || richRes.sHigh.pool !== 16
+    || richRes.sHigh.magnets / richRes.sHigh.pool >= 0.14) {
+    throw new Error(`多档位磁铁应减刷（2/16）: ${JSON.stringify(richRes.sHigh)}`);
+  }
+  if (richRes.sLow.cap !== 3 || richRes.rich !== 'normal') {
+    throw new Error(`少档位同屏应 ≤3 / 恢复正常档失败: ${JSON.stringify(richRes)}`);
+  }
+  // 主菜单丰度按钮：点击切换 + 描述 + 本地记忆
+  await page.evaluate(() => window.__GAME__.backToMenu());
+  await sleep(150);
+  await page.click('.rich-btn[data-rich="low"]');
+  const richUI = await page.evaluate(() => ({
+    active: (document.querySelector('.rich-btn.active') || {}).dataset?.rich,
+    desc: document.getElementById('rich-desc').textContent,
+    ls: localStorage.getItem('bunnyRadishItemRich'),
+    rich: window.__GAME__.getItemRich(),
+  }));
+  if (richUI.active !== 'low' || !richUI.desc.includes('更少') || richUI.ls !== 'low' || richUI.rich !== 'low') {
+    throw new Error(`丰度按钮切换异常: ${JSON.stringify(richUI)}`);
+  }
+  await page.click('.rich-btn[data-rich="normal"]');
   // 练习：单萝卜单框、拔出扛回框边自动放框计分
   await page.evaluate(() => { const G = window.__GAME__; G.backToMenu(); G.setGameMode('practice'); G.startGame(); });
   await sleep(300);
@@ -2591,7 +2714,37 @@ try {
     G.backToMenu(); G.setGameMode('classic'); G.setGpGrip('h');
     navigator.getGamepads = () => []; G.gpDebug.reset();
   });
-  console.log('   ✓ 玩法模式/握持/肩键：持续不倒计时道具不消失；练习单萝卜单框搬回放框；竖持旋转方向；四肩键可拔');
+  // 最小确认数：2 人协作只需确认 1 个手柄即可进入下一步（多余手柄不必逐一确认）
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.setPMode('coop'); G.setPCount(2);
+    const mk = (id, index) => ({ id, index, connected: true, mapping: 'standard', axes: [0, 0], buttons: Array.from({ length: 13 }, () => ({ pressed: false })) });
+    window.__mA = mk('Joy-Con (L) (STANDARD GAMEPAD Vendor: 057e Product: 2006)', 0);
+    window.__mB = mk('Joy-Con (R) (STANDARD GAMEPAD Vendor: 057e Product: 2007)', 1);
+    navigator.getGamepads = () => [window.__mA, window.__mB];
+    G.gpDebug.reset();
+    G.gpDebug.open();
+  });
+  await sleep(250);
+  await page.evaluate(() => { window.__mA.buttons[0].pressed = true; });
+  await sleep(160);
+  await page.evaluate(() => { window.__mA.buttons[0].pressed = false; });
+  await sleep(220);
+  const minConfirm = await page.evaluate(() => ({
+    disabled: document.getElementById('btn-gp-next').disabled,
+    tip: document.getElementById('gp-step-tip').textContent,
+    confirmed: document.querySelectorAll('#gp-confirm-list .gp-item.confirmed').length,
+  }));
+  if (minConfirm.disabled || minConfirm.confirmed !== 1 || !minConfirm.tip.includes('至少需 1')) {
+    throw new Error(`2 人模式应只需确认 1 个手柄: ${JSON.stringify(minConfirm)}`);
+  }
+  await page.evaluate(() => {
+    const G = window.__GAME__;
+    G.gpDebug.close();
+    G.setPMode('1'); G.setPCount(2);
+    navigator.getGamepads = () => []; G.gpDebug.reset();
+  });
+  console.log('   ✓ 玩法模式/握持/肩键：持续不倒计时道具不消失；练习单萝卜单框搬回放框；竖持旋转方向；四肩键可拔；最小确认数；道具丰度三档');
 
   if (errors.length) {
     console.log('\n⚠ 页面错误:');

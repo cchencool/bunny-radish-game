@@ -381,21 +381,25 @@ function buildMesh(kind) {
 export function createPickupManager(scene) {
   const pickups = [];
   let spawnTimer = 4;
-  // 持续模式：道具不过期、同屏满额（默认 4）就停刷新；boost=可装备道具加权多刷
+  // 持续模式：道具不过期、同屏满额就停刷新
+  // 道具丰度 rich：low=少（同屏最多 3、刷新更慢）| normal=正常（默认，调整道具量之前的状态）| high=多（装备类加权多刷）
   let expire = true;
   let cap = 4;
-  let boost = false;
+  let rich = 'normal';
+  const BASE_POOL = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
+    'shovel', 'shoes', 'magnet', 'hourglass', 'umbrella'];
+  // 高档位：铲子/跳跳鞋各 +2、磁铁仅 +1（磁铁出率从 ~18% 降到 ~12%，避免一直吸铁）
+  function poolFor() {
+    return rich === 'high' ? BASE_POOL.concat(['shovel', 'shovel', 'shoes', 'shoes', 'magnet']) : BASE_POOL;
+  }
   function configure(opts) {
     expire = opts.expire !== false;
-    cap = opts.cap || 4;
-    boost = !!opts.boost;
+    rich = ['low', 'normal', 'high'].includes(opts.rich) ? opts.rich : (opts.boost ? 'high' : 'normal');
+    cap = opts.cap || (rich === 'low' ? 3 : 4);
   }
 
   function spawn(forceKind, px, pz) {
-    const base = ['water', 'water', 'fert', 'fert', 'clock', 'clock',
-      'shovel', 'shoes', 'magnet', 'hourglass', 'umbrella'];
-    // 持续模式：吸铁/跳跳鞋/铲子各多刷两件，出率约 9% → 18%
-    const pool = boost ? base.concat(['shovel', 'shovel', 'shoes', 'shoes', 'magnet', 'magnet']) : base;
+    const pool = poolFor();
     const kind = forceKind || pool[Math.floor(Math.random() * pool.length)];
     const mesh = buildMesh(kind);
     const x = px !== undefined ? px : -12 + Math.random() * 24;
@@ -412,7 +416,8 @@ export function createPickupManager(scene) {
     // 同屏最多 cap 个；持续模式下未捡满 cap 个前持续刷新，满额则停刷
     if (spawnTimer <= 0 && pickups.length < cap) {
       spawn();
-      spawnTimer = 5 + Math.random() * 5;
+      // 少档位刷新更慢（8-14s），正常/多档位 5-10s
+      spawnTimer = rich === 'low' ? 8 + Math.random() * 6 : 5 + Math.random() * 5;
     }
     for (let i = pickups.length - 1; i >= 0; i--) {
       const p = pickups[i];
@@ -452,5 +457,12 @@ export function createPickupManager(scene) {
     spawnTimer = 4;
   }
 
-  return { update, checkCollision, collect, clear, spawn, configure, list: pickups };
+  return {
+    update, checkCollision, collect, clear, spawn, configure, list: pickups,
+    // 测试/调试：当前丰度配置与池构成（确定性断言用）
+    get settings() {
+      const pool = poolFor();
+      return { rich, cap, expire, pool: pool.length, magnets: pool.filter(k => k === 'magnet').length };
+    },
+  };
 }

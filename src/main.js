@@ -323,6 +323,12 @@ let holdSoundTimer = 0;
 // 玩法模式：classic=限时挑战 | endless=时间无限+道具不消失（场上满额停刷） | practice=单萝卜单框搬移练习（无鼹鼠/道具/计时）
 let gameMode = localStorage.getItem('bunnyRadishGameMode');
 if (gameMode !== 'endless' && gameMode !== 'practice') gameMode = 'classic';
+// 道具丰度：low=少（同屏最多 3、刷新慢）| normal=正常（默认，调整道具量之前的状态）| high=多（装备类加权、磁铁减刷）
+let itemRich = localStorage.getItem('bunnyRadishItemRich');
+if (itemRich !== 'low' && itemRich !== 'high') itemRich = 'normal';
+function applyPickupConfig() {
+  pickups.configure({ expire: gameMode !== 'endless', rich: itemRich });
+}
 // Joy-Con 握持：h=横持（默认，侧躺映射）/ v=竖持（竖直握姿，方向按键与摇杆整体顺时针转 90°）
 let gpGrip = localStorage.getItem('bunnyRadishGpGrip') === 'v' ? 'v' : 'h';
 // 练习模式的筐
@@ -518,7 +524,8 @@ const gpMenuPrev = {}; // slot -> 菜单键上一帧状态（边沿触发）
 let gpSig = null; // 连接/分配签名，变化时刷新摘要与界面
 let gpScreenOpen = false;
 let gpStep = 1; // 连接界面步骤：1 确认手柄 / 2 分配角色
-let gpNextArmed = false; // 步骤 1 全部确认后，松开确认键才允许按键推进到步骤 2
+let gpNextArmed = false; // 步骤 1 达到最小确认数后，松开确认键才允许按键推进到步骤 2
+let gpNewlyConfirm = false; // 本帧刚确认了新手柄：该次按键视为确认输入，不推进步骤
 const gpConfirmed = {}; // 本次打开界面已确认的手柄：`slot|id` -> true
 let gpFocus = null; // 手柄菜单导航当前高亮的元素
 const gpNavState = {}; // slot -> { confirm, back, dir, timer } 菜单导航边沿状态
@@ -703,25 +710,31 @@ function profileForRaw(info, gp) {
 // 确认手柄用：同一 slot 且同一设备 id 才视为已确认
 function gpKeyOf(e) { return `${e.slot}|${e.gp.id || ''}`; }
 function isGpConfirmed(e) { return !!gpConfirmed[gpKeyOf(e)]; }
-function allGpConfirmed() {
-  return gpEntries.length > 0 && gpEntries.every(isGpConfirmed);
+// 最小需确认的手柄数：单人 1 个（给 P1 用）；多人 = 人数-1（P1 默认键盘/触屏）。
+// 以已连接数为上限，多余的手柄不必逐一确认即可进入步骤 2
+function requiredGpConfirm() {
+  const base = pMode === '1' ? 1 : Math.max(1, pCount - 1);
+  return Math.min(base, gpEntries.length);
 }
-// 手柄是否有任意输入（不含 +/- 菜单键）：按键按下或摇杆明显推动
-function gpHasInput(e) {
-  const gp = e.gp;
-  const btns = gp.buttons || [];
+function gpConfirmEnough() {
+  return gpEntries.length > 0 && gpEntries.filter(isGpConfirmed).length >= requiredGpConfirm();
+}
+// 手柄是否有新输入（相对打开界面时的快照）：打开界面那一下按键/推摇杆不算，避免误确认
+function gpInputSnapshot(e) {
   const menu = e.profile.menuBtns || [8, 9];
-  for (let i = 0; i < btns.length; i++) {
-    if (menu.includes(i)) continue;
-    const b = btns[i];
+  const btns = [];
+  const gpb = e.gp.buttons || [];
+  for (let i = 0; i < gpb.length; i++) {
     // 部分驱动只上报 value/touched 而 pressed 不翻转，一并视为按下
-    if (b && (b.pressed || b.value > 0.5 || b.touched)) return true;
+    const b = gpb[i];
+    if (!menu.includes(i) && b && (b.pressed || b.value > 0.5 || b.touched)) btns.push(i);
   }
-  // 摇杆任意轴推动即视为输入（不限左/右摇杆与方向）；阈值放宽到 0.25 兼容轻推
-  const axes = gp.axes || [];
-  for (let i = 0; i < axes.length; i++) if (Math.abs(axes[i] || 0) > 0.25) return true;
-  return false;
+  const axes = e.gp.axes || [];
+  let ax = 0;
+  for (let i = 0; i < axes.length; i++) ax = Math.max(ax, Math.abs(axes[i] || 0));
+  return { btns, ax };
 }
+const gpInputBase = new Map(); // slot -> 打开界面时的输入快照
 
 // 卡片底部调试信息：index / id / mapping / 按键轴数量（便于排查非标准映射与合并款）
 function gpRawText(e) {
@@ -976,19 +989,25 @@ function refreshGamepads(dt = 0.016) {
   }
   gpKnownKeys = new Set(list.map(e => e.deviceKey));
   gpEntries = list;
-  // 步骤 1：任意手柄有输入 → 自动确认对应卡片
+  // 步骤 1：任意手柄有新输入（相对打开时快照的边沿）→ 自动确认对应卡片
+  gpNewlyConfirm = false;
   if (gpScreenOpen && gpStep === 1) {
     let newly = false;
     for (const e of list) {
       if (isGpConfirmed(e)) continue;
-      if (gpHasInput(e)) {
+      const base = gpInputBase.get(e.slot) || gpInputSnapshot(e);
+      const now = gpInputSnapshot(e);
+      const fresh = now.btns.some(i => !base.btns.includes(i)) || (now.ax > 0.25 && base.ax <= 0.25);
+      gpInputBase.set(e.slot, now);
+      if (fresh) {
         gpConfirmed[gpKeyOf(e)] = true;
         newly = true;
       }
     }
+    gpNewlyConfirm = newly;
     if (newly) {
       renderGpConfirmList();
-      if (allGpConfirmed() && gpFocus && gpFocus.id === 'btn-gp-refresh') setGpFocus($('btn-gp-next'));
+      if (gpConfirmEnough() && gpFocus && gpFocus.id === 'btn-gp-refresh') setGpFocus($('btn-gp-next'));
     }
   }
   pollGpMenuButtons(list);
@@ -1098,12 +1117,14 @@ function applyGpStepUI() {
 }
 
 function goGpStep(n) {
-  if (n === 2 && !allGpConfirmed()) return;
+  if (n === 2 && !gpConfirmEnough()) return;
   if (n === 2) gpHotplugText = '';
   gpStep = n;
   setGpFocus(null);
   applyGpStepUI();
   if (n === 1) {
+    gpInputBase.clear();
+    for (const e of gpEntries) gpInputBase.set(e.slot, gpInputSnapshot(e));
     renderGpConfirmList();
   } else {
     renderGpList();
@@ -1125,6 +1146,9 @@ function openGamepadScreen() {
   for (const k in gpConfirmed) delete gpConfirmed[k]; // 每次打开都先确认手柄
   setGpFocus(null);
   refreshGamepads();
+  // 记录打开瞬间的输入状态：用于边沿判定，避免"打开界面那一下按键"被当成确认输入
+  gpInputBase.clear();
+  for (const e of gpEntries) gpInputBase.set(e.slot, gpInputSnapshot(e));
   applyGpStepUI();
   renderGpConfirmList();
   updateGpSummary();
@@ -1223,20 +1247,21 @@ function confirmGpSlot(slot) {
   audio.ensure();
   audio.tick();
   renderGpConfirmList();
-  if (allGpConfirmed()) setGpFocus($('btn-gp-next'));
+  if (gpConfirmEnough()) setGpFocus($('btn-gp-next'));
 }
 
 function updateGpConfirmProgress() {
   const total = gpEntries.length;
   const done = gpEntries.filter(isGpConfirmed).length;
+  const req = requiredGpConfirm();
   const tip = $('gp-step-tip');
   if (tip) {
     tip.textContent = total
-      ? `步骤 1 / 2 · 按每只手柄任意键确认连接（已确认 ${done} / ${total}）`
+      ? `步骤 1 / 2 · 按手柄任意键确认连接（已确认 ${done} / ${total}，当前模式至少需 ${req} 个）`
       : '步骤 1 / 2 · 未检测到手柄，请连接后点「重新检测」';
   }
   const next = $('btn-gp-next');
-  if (next) next.disabled = !(total > 0 && done === total);
+  if (next) next.disabled = !gpConfirmEnough();
 }
 
 // 步骤 2：按下「完成」时按分配结果自动调整人数/模式（仅在主菜单生效）
@@ -1478,7 +1503,7 @@ function ensureGpFocus(root) {
   if (gpFocus && root.contains(gpFocus) && gpFocus.getClientRects().length > 0 && !gpFocus.disabled) return;
   const els = gpFocusables(root);
   const ids = (gpScreenOpen && gpStep === 1)
-    ? (allGpConfirmed() ? ['btn-gp-next', 'btn-gp-refresh'] : ['btn-gp-refresh'])
+    ? (gpConfirmEnough() ? ['btn-gp-next', 'btn-gp-refresh'] : ['btn-gp-refresh'])
     : ['btn-start', 'btn-outfit-close', 'btn-resume', 'btn-gp-done', 'btn-retry'];
   const preferred = ids.map(id => $(id)).find(el => el && els.includes(el));
   setGpFocus(preferred || els[0] || null);
@@ -1603,9 +1628,9 @@ function pollGpMenuNav(dt) {
       if (confirmNow) anyConfirmNow = true;
       if (confirmEdge) anyConfirmEdge = true;
     }
-    if (!allGpConfirmed()) gpNextArmed = false;
+    if (!gpConfirmEnough()) gpNextArmed = false;
     else if (!anyConfirmNow) gpNextArmed = true;
-    if (anyConfirmEdge && allGpConfirmed() && gpNextArmed && gpFocus && gpFocus.id === 'btn-gp-next') {
+    if (anyConfirmEdge && !gpNewlyConfirm && gpConfirmEnough() && gpNextArmed && gpFocus && gpFocus.id === 'btn-gp-next') {
       activateGpFocus();
     }
     return;
@@ -2233,7 +2258,7 @@ function startGame() {
   for (const rad of radishes) rad.reset();
   // --- 玩法模式分支 ---
   GAME.runTime = 0;
-  pickups.configure(gameMode === 'endless' ? { expire: false, boost: true } : { expire: true });
+  applyPickupConfig();
   if (practiceBasket) { practiceBasket.destroy(); practiceBasket = null; }
   harvest.setVisible(gameMode !== 'practice');
   if (gameMode === 'practice') {
@@ -2431,7 +2456,7 @@ refreshAutoPullUI();
 // ---------- 玩法模式：经典 / 持续 / 练习 ----------
 const GAME_MODE_DESCS = {
   classic: '限时挑战：倒计时结束结算；道具 12 秒后消失；鼹鼠来袭',
-  endless: '持续模式：时间无限、道具不消失、效果时长 ×2；吸铁/跳跳鞋/铲子多刷，场上空了 3s 内必出新道具',
+  endless: '持续模式：时间无限、道具不消失、效果时长 ×2；场上空了 3s 内必出新道具；道具多少见「道具丰度」',
   practice: '练习模式：只有 1 根萝卜和 1 个框，无鼹鼠/道具/计时；拔出后自己扛回框边放框计分，练方向控制',
 };
 function refreshGameModeUI() {
@@ -2448,6 +2473,28 @@ document.querySelectorAll('.game-btn').forEach(btn => {
   });
 });
 refreshGameModeUI();
+
+// ---------- 道具丰度：少 / 正常 / 多 ----------
+const RICH_DESCS = {
+  low: '少：场上道具更少（最多 3 个）、刷新更慢——专注拔萝卜的纯净节奏',
+  normal: '正常：标准道具节奏（默认），即拾即用与装备类道具均衡搭配',
+  high: '多：装备类道具（铲子/跳跳鞋/磁铁）加权多刷；磁铁出率已下调，别想一直吸铁',
+};
+function refreshRichUI() {
+  document.querySelectorAll('.rich-btn').forEach(b => b.classList.toggle('active', b.dataset.rich === itemRich));
+  $('rich-desc').textContent = RICH_DESCS[itemRich];
+}
+document.querySelectorAll('.rich-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    itemRich = btn.dataset.rich;
+    localStorage.setItem('bunnyRadishItemRich', itemRich);
+    refreshRichUI();
+    if (GAME.state === 'playing' || GAME.state === 'paused') applyPickupConfig();
+    audio.ensure();
+    audio.tick();
+  });
+});
+refreshRichUI();
 
 // ---------- Joy-Con 握持：横持 / 竖持 ----------
 function refreshGripUI() {
@@ -2546,7 +2593,7 @@ refreshPUI();
 let outfitOpen = false;
 let outfitPlayer = 0;
 let outfitCat = 'head';
-let outfitAngle = 0.55; // 试衣相机绕兔子的水平角（拖动可 360° 观看）
+let outfitAngle = 0.7; // 试衣相机绕兔子的水平角（拖动可 360° 观看）
 let outfitDrag = null;
 function applyOutfitToPlayer(i) {
   applyCostume(bunnyPool[i], outfits[i]);
@@ -2651,7 +2698,7 @@ function refreshOutfitUI() {
 function openOutfitScreen() {
   outfitOpen = true;
   outfitPlayer = 0; // 每次打开默认回到 P1，避免上次选择残留
-  outfitAngle = 0.55;
+  outfitAngle = 0.7;
   dom.screenStart.classList.add('hidden');
   $('screen-outfit').classList.remove('hidden');
   document.body.classList.add('outfit-view');
@@ -3145,12 +3192,15 @@ function animate() {
   const bp = (previewBunny || bunny).group.position;
   if (GAME.state === 'menu') {
     if (outfitOpen) {
-      // 配装试衣：相机绕兔子水平环绕（拖动可 360°），兔子位于画面上半、卡片置底不遮挡
+      // 配装试衣：相机绕兔子水平环绕（拖动可 360°），并把视点偏到兔子左侧，
+      // 使兔子落在画面右半、与左侧菜单错开，不被遮挡
       const bp = bunnyPool[outfitPlayer].group.position;
       const R = 4.6;
-      camTarget.set(bp.x + Math.sin(outfitAngle) * R, 1.9, bp.z + Math.cos(outfitAngle) * R);
+      const a = outfitAngle;
+      camTarget.set(bp.x + Math.sin(a) * R, 1.9, bp.z + Math.cos(a) * R);
       camera.position.lerp(camTarget, 0.12);
-      camLook.lerp(new THREE.Vector3(bp.x, 0.85, bp.z), 0.14);
+      const rx = Math.cos(a), rz = -Math.sin(a); // 相机水平右方向
+      camLook.lerp(new THREE.Vector3(bp.x - rx * 1.8, 0.85, bp.z - rz * 1.8), 0.14);
       camera.lookAt(camLook);
     } else if (stylePreviewT > 0) {
       // 换形象预览：相机推近兔子，2 秒后回到环绕
@@ -3237,6 +3287,16 @@ window.__GAME__ = { GAME, radishes, moles, pickups, bunny, players, onPress, sta
   getAutoPull: () => autoPull,
   getGameMode: () => gameMode,
   setGameMode: m => { gameMode = m; refreshGameModeUI(); },
+  getItemRich: () => itemRich,
+  setItemRich: v => {
+    if (!['low', 'normal', 'high'].includes(v)) return;
+    itemRich = v;
+    localStorage.setItem('bunnyRadishItemRich', v);
+    refreshRichUI();
+    if (GAME.state === 'playing' || GAME.state === 'paused') applyPickupConfig();
+  },
+  refreshCostume: i => applyOutfitToPlayer(i),
+  setOutfitAngle: a => { outfitAngle = a; },
   getGpGrip: () => gpGrip,
   setGpGrip: g => { gpGrip = g; refreshGripUI(); },
   get practiceBasket() { return practiceBasket; },

@@ -5,6 +5,12 @@ import { toonMat, addOutline } from './theme.js';
 const BASKET_X = 0; // 北方围栏外（-z 为北）
 const BASKET_Z = -15;
 const MAX_PILE = 99; // 视觉上限（超过不再新增模型，计数继续累计）
+// 蔬菜压缩：入筐模型统一体积（保持各品种比例）再整体缩小，比田间萝卜小得多
+const CROP_K = { radish: 0.5, carrot: 0.74, cabbage: 0.49 };
+// 金字塔堆积：底部多、顶部少；堆满触发卡车运走
+const LAYERS = [9, 7, 5, 4, 3, 2, 1, 1];
+const LAYER_R = [0.62, 0.5, 0.38, 0.28, 0.2, 0.13, 0.07, 0];
+const TRIGGER_N = LAYERS.reduce((a, b) => a + b, 0); // 32
 
 // 迷你作物模型：按品种简化（萝卜球 / 胡萝卜锥 / 卷心菜球），堆进筐里
 function makeCropMesh(type) {
@@ -50,7 +56,11 @@ function makeCropMesh(type) {
     g.add(tip);
     addLeafTuft(0.56);
   }
-  return g;
+  // 体积归一：各品种体积不同，统一到同一目标体积再整体缩小（外层组承载 pop-in 缩放）
+  const outer = new THREE.Group();
+  g.scale.setScalar(CROP_K[crop] || 0.5);
+  outer.add(g);
+  return outer;
 }
 
 export function createHarvest(scene, opts = {}) {
@@ -131,24 +141,108 @@ export function createHarvest(scene, opts = {}) {
   }
 
   function layout(i) {
-    // 螺旋摊开：半径随数量增大，每 6 根叠一层
-    const layer = Math.floor(i / 6);
-    const a = i * 2.399963; // 黄金角，避免规则网格感
-    const r = 0.14 + 0.16 * Math.sqrt(i);
+    // 金字塔：底部多顶部少，逐层收拢并错开角度，避免规则网格感
+    let layer = 0, idx = i, cap = LAYERS[0];
+    while (idx >= cap && layer < LAYERS.length - 1) { idx -= cap; layer++; cap = LAYERS[layer]; }
+    const a = (idx / cap) * Math.PI * 2 + layer * 0.7;
+    const r = LAYER_R[layer] * (0.85 + Math.random() * 0.3);
     return {
-      x: Math.cos(a) * r * 1.5,
-      y: 0.16 + layer * 0.22 + Math.random() * 0.05,
-      z: Math.sin(a) * r * 1.15,
+      x: Math.cos(a) * r,
+      y: 0.14 + layer * 0.15 + Math.random() * 0.03,
+      z: Math.sin(a) * r,
       ry: Math.random() * Math.PI * 2,
-      tilt: (Math.random() - 0.5) * 0.5,
+      tilt: (Math.random() - 0.5) * 0.4,
     };
   }
 
   function updateScale() {
-    // 越堆越大：整筐（含萝卜堆）按数量对数放大
-    const s = baseScale * (1 + Math.log10(1 + count) * 0.55);
+    // 越堆越大：整筐（含菜堆）按当前堆内数量对数放大；卡车运走后归零重新累积
+    const n = pile.children.length;
+    const s = baseScale * (1 + Math.log10(1 + n) * 0.55);
     crate.scale.setScalar(s * (1 + pulse * 0.12));
     pile.scale.setScalar(s);
+  }
+
+  // 卡车：菜堆到夸张高度时开进场把蔬菜运走——篮子清空但计数保留，随后重新累积
+  let truck = null; // { group, phase: 'in'|'load'|'out', t }
+  function buildTruck() {
+    const g = new THREE.Group();
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.5, 0.95), toonMat(0x4dabf7));
+    bed.position.set(-0.4, 0.6, 0);
+    bed.castShadow = true;
+    addOutline(bed, 0.02);
+    g.add(bed);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.6, 0.9), toonMat(0xe8443b));
+    cab.position.set(0.82, 0.62, 0);
+    cab.castShadow = true;
+    addOutline(cab, 0.02);
+    g.add(cab);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.7), toonMat(0xbde3ff));
+    win.position.set(1.14, 0.72, 0);
+    g.add(win);
+    const wheelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 12);
+    const wheelMat = toonMat(0x2b2320);
+    for (const [x, z] of [[-0.95, 0.5], [-0.95, -0.5], [0.72, 0.5], [0.72, -0.5]]) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(x, 0.22, z);
+      g.add(w);
+    }
+    // 车斗里露出几根胡萝卜
+    for (let i = 0; i < 3; i++) {
+      const c = makeCropMesh({ crop: 'carrot', body: 0xff7a1a });
+      c.position.set(-0.95 + i * 0.5, 0.86, i % 2 ? 0.2 : -0.2);
+      c.rotation.z = 0.2;
+      g.add(c);
+    }
+    return g;
+  }
+  function startTruck() {
+    if (truck) return;
+    truck = { group: buildTruck(), phase: 'in', t: 0 };
+    truck.group.position.set(-34, 0, bz);
+    scene.add(truck.group);
+  }
+  function updateTruck(dt) {
+    if (!truck) return;
+    const tr = truck;
+    if (tr.phase === 'in') {
+      tr.group.position.x += 9 * dt;
+      if (tr.group.position.x >= -4.2) { tr.group.position.x = -4.2; tr.phase = 'load'; tr.t = 0; }
+    } else if (tr.phase === 'load') {
+      tr.t += dt / 0.8;
+      const k = Math.min(1, tr.t);
+      // 蔬菜飞入车斗并缩小消失
+      const tx = tr.group.position.x - bx - 0.4;
+      const lerpK = Math.min(1, dt * 7);
+      for (const m of pile.children) {
+        m.position.x += (tx - m.position.x) * lerpK;
+        m.position.y += (1.0 - m.position.y) * lerpK;
+        m.position.z += (0 - m.position.z) * lerpK;
+        m.scale.setScalar(Math.max(0.01, 1 - k));
+      }
+      if (tr.t >= 1) {
+        for (const m of pile.children) {
+          m.traverse(o => {
+            if (o.geometry) o.geometry.dispose();
+            if (o.material && o.material.dispose) o.material.dispose();
+          });
+        }
+        pile.clear();
+        updateScale();
+        tr.phase = 'out';
+        tr.t = 0;
+      }
+    } else {
+      tr.t += dt;
+      tr.group.position.x += (7 + tr.t * 16) * dt;
+      if (tr.group.position.x > 34) {
+        scene.remove(tr.group);
+        truck = null;
+        // 溢出菜仍堆满则再叫一辆
+        if (pile.children.length >= TRIGGER_N) startTruck();
+      }
+    }
   }
 
   function add(type) {
@@ -165,11 +259,14 @@ export function createHarvest(scene, opts = {}) {
     pulse = 1;
     drawSign();
     updateScale();
+    // 堆到足够夸张（即将超出画面）：叫卡车把蔬菜运走
+    if (!truck && pile.children.length >= TRIGGER_N) startTruck();
   }
 
   function reset() {
     count = 0;
     pulse = 0;
+    if (truck) { scene.remove(truck.group); truck = null; }
     for (const m of pile.children) {
       m.traverse(o => {
         if (o.geometry) o.geometry.dispose();
@@ -194,6 +291,7 @@ export function createHarvest(scene, opts = {}) {
       pulse = Math.max(0, pulse - dt * 3);
       updateScale();
     }
+    updateTruck(dt);
   }
 
   function destroy() {
@@ -205,5 +303,5 @@ export function createHarvest(scene, opts = {}) {
 
   drawSign();
   updateScale();
-  return { add, reset, update, destroy, setVisible, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, get pileScale() { return pile.children.length ? pile.children[pile.children.length - 1].scale.x : 0; }, x: bx, z: bz };
+  return { add, reset, update, destroy, setVisible, get count() { return count; }, get pileCount() { return pile.children.length; }, get crateScale() { return crate.scale.x; }, get pileScale() { return pile.children.length ? pile.children[pile.children.length - 1].scale.x : 0; }, get truckPhase() { return truck ? truck.phase : 'idle'; }, x: bx, z: bz };
 }
