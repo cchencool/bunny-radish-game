@@ -19,6 +19,7 @@ node test/mobile.mjs                           # 移动端摇杆/不滚动
 node test/limbs.mjs                            # 四肢造型回归（截图留档）
 node test/styles.mjs                            # 5 版兔子形象截图
 node test/menu-style.mjs                       # 菜单形象/模式 UI 截图
+sh tools/deploy-local.sh                       # 本地部署：构建+启动/复用静态服务（:8788，局域网可访问）
 ```
 
 - 测试用 `puppeteer-core` + 本地 Chrome：`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，flags `--no-sandbox --enable-unsafe-swiftshader`，headless `'new'`。
